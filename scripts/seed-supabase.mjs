@@ -12,6 +12,7 @@
  */
 import { createClient } from "@supabase/supabase-js";
 import { readFileSync } from "fs";
+import { withLegacyReports } from "../src/utils/lhaAdapter.js";
 
 const { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SEED_TENANT_ID } = process.env;
 if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY || !SEED_TENANT_ID) {
@@ -20,7 +21,8 @@ if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY || !SEED_TENANT_ID) {
 }
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } });
-const data = JSON.parse(readFileSync("public/data/lha-parsed.json", "utf-8"));
+// lha-parsed.json kini berbentuk { lhas: [...] }; ubah ke bentuk tabel (reports) yang sama dengan aplikasi.
+const data = withLegacyReports(JSON.parse(readFileSync("public/data/lha-parsed.json", "utf-8")));
 const tenant_id = SEED_TENANT_ID;
 
 async function seed() {
