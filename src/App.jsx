@@ -11,6 +11,9 @@ import { setActiveTenant } from "./lib/tenantScope";
 import { useEffect } from "react";
 import { AuthProvider, useAuth } from "./auth/AuthContext";
 import AccountPanel from "./auth/AccountPanel";
+import { LicenseProvider, useLicense } from "./license/LicenseContext";
+import { LicenseBadge, UpgradePanel } from "./license/LicenseUI";
+import { canAccess } from "./license/plans";
 import Dashboard from "./tabs/Dashboard";
 import AuditInfoTab from "./tabs/AuditInfoTab";
 import COSOTab from "./tabs/COSOTab";
@@ -71,6 +74,7 @@ const LHA_TAB_IDS = ["committee", "crosslha", "compare", "fraud_heatmap", "data_
 
 function MainShell() {
   const { tenant, canWrite, registerBeforeSignOut } = useAuth();
+  const { plan } = useLicense();
   const inTenant = Boolean(tenant);
   const { data, setData, saving, remote, syncFailed, conflict, flush, reload } =
     usePersistedState(STORAGE_KEY, DEFAULT_STATE, { tenantId: tenant?.id ?? null, canWrite });
@@ -110,6 +114,8 @@ function MainShell() {
   const activeTabId = visibleTabs.some(t => t.id === data.activeTab) ? data.activeTab : "dashboard";
   const ActiveTab = TAB_COMPONENTS[activeTabId] || Dashboard;
   const isLHATab = LHA_TAB_IDS.includes(activeTabId);
+  const activeTabDef = visibleTabs.find(t => t.id === activeTabId);
+  const locked = !canAccess(plan, activeTabId);
 
   // Dokumen tenant tidak boleh diedit sebelum versi server termuat: suntingan
   // di atas salinan lama akan tertimpa, atau menimpa.
@@ -168,6 +174,7 @@ function MainShell() {
               );
             }
             const isActive = activeTabId === t.id;
+            const tabLocked = !canAccess(plan, t.id);
             return (
               <button key={t.id} onClick={() => setData(d => ({ ...d, activeTab: t.id }))}
                 style={{
@@ -181,7 +188,8 @@ function MainShell() {
                   borderLeft: isActive ? "2px solid #C9A84C" : "2px solid transparent",
                 }}>
                 <span style={{ fontSize: 14, width: 20, textAlign: "center", opacity: isActive ? 1 : 0.6 }}>{t.icon}</span>
-                <span>{t.label}</span>
+                <span style={{ flex: 1 }}>{t.label}</span>
+                {tabLocked && <span aria-label="terkunci" title="Butuh paket lebih tinggi" style={{ fontSize: 10, opacity: 0.7 }}>{"\u{1F512}"}</span>}
               </button>
             );
           })}
@@ -189,6 +197,7 @@ function MainShell() {
 
         {/* Footer Actions */}
         <div style={{ padding: "16px", borderTop: "1px solid #1E293B" }}>
+          <LicenseBadge />
           <AccountPanel />
           <div style={{ display: "flex", gap: 6 }}>
             <button onClick={exportJSON} style={{
@@ -257,7 +266,9 @@ function MainShell() {
 
         {/* Page Content */}
         <div style={{ padding: "28px 32px 40px", maxWidth: isLHATab ? 1200 : 960 }}>
-          {isLHATab ? <ActiveTab /> : <ActiveTab data={data} setData={setData} />}
+          {locked
+            ? <UpgradePanel tabId={activeTabId} tabLabel={activeTabDef?.label || activeTabId} />
+            : isLHATab ? <ActiveTab /> : <ActiveTab data={data} setData={setData} />}
         </div>
       </div>
     </div>
@@ -317,7 +328,9 @@ function TenantScopedApp() {
   // sehingga data satu tenant tidak pernah terbawa ke sesi lain.
   return (
     <DataSourceProvider key={tenantId || "demo"} jsonLhas={jsonLhas}>
-      <SourceAwareLHALayer />
+      <LicenseProvider tenant={tenant}>
+        <SourceAwareLHALayer />
+      </LicenseProvider>
     </DataSourceProvider>
   );
 }
