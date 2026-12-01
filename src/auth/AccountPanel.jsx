@@ -2,6 +2,7 @@ import { useState } from "react";
 import { createPortal } from "react-dom";
 import { useAuth } from "./AuthContext";
 import { supabase } from "../lib/supabase";
+import { normalizePhone, otpErrorMessage } from "./phone";
 
 const mono = { fontFamily: "'JetBrains Mono', monospace", letterSpacing: 0.5 };
 const inputStyle = {
@@ -11,24 +12,48 @@ const inputStyle = {
 
 function LoginDialog({ onClose }) {
   const { signIn } = useAuth();
+  const [mode, setMode] = useState("wa");          // "wa" | "email"
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [phone, setPhone] = useState("");
+  const [sentTo, setSentTo] = useState(null);       // nomor E.164 setelah kode dikirim
+  const [code, setCode] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const submit = async (e) => {
-    e.preventDefault();
+  const run = async (fn) => {
     setBusy(true);
     setError("");
-    try {
-      await signIn(email, password);
-      onClose();
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setBusy(false);
-    }
+    try { await fn(); } catch (err) { setError(err.message); } finally { setBusy(false); }
   };
+
+  const submit = (e) => {
+    e.preventDefault();
+    if (mode === "email") return run(async () => { await signIn(email, password); onClose(); });
+    if (!sentTo) {
+      const e164 = normalizePhone(phone);
+      if (!e164) return setError("Nomor WhatsApp belum valid. Contoh: 0812 3456 7890");
+      return run(async () => {
+        const { error: err } = await supabase.auth.signInWithOtp({ phone: e164, options: { shouldCreateUser: false } });
+        if (err) throw new Error(otpErrorMessage(err));
+        setSentTo(e164);
+      });
+    }
+    return run(async () => {
+      const { error: err } = await supabase.auth.verifyOtp({ phone: sentTo, token: code.trim(), type: "sms" });
+      if (err) throw new Error(otpErrorMessage(err));
+      onClose();
+    });
+  };
+
+  const tab = (id, label) => (
+    <button type="button" onClick={() => { setMode(id); setError(""); }} style={{
+      flex: 1, padding: "7px 8px", fontSize: 11, fontWeight: 700, cursor: "pointer", ...mono,
+      border: "1px solid #CBD5E1", background: mode === id ? "#0F172A" : "#fff", color: mode === id ? "#fff" : "#475569",
+    }}>{label}</button>
+  );
+  const labelStyle = { fontSize: 11, fontWeight: 600, color: "#475569", display: "block", marginBottom: 12 };
+  const submitLabel = busy ? "Memeriksa..." : mode === "email" ? "Masuk" : sentTo ? "Masuk" : "Kirim kode";
 
   // Portal ke body: sidebar ber-`position: sticky` membuat stacking context sendiri.
   return createPortal(
@@ -41,19 +66,45 @@ function LoginDialog({ onClose }) {
         borderTop: "3px solid #C9A84C", fontFamily: "'DM Sans', sans-serif",
       }}>
         <h2 id="login-title" style={{ margin: "0 0 4px", fontFamily: "'Source Serif 4', serif", fontSize: 20 }}>Masuk ke DAWWIN</h2>
-        <p style={{ margin: "0 0 18px", fontSize: 12, color: "#64748B" }}>
+        <p style={{ margin: "0 0 14px", fontSize: 12, color: "#64748B" }}>
           Gunakan akun yang diundang oleh administrator organisasi Anda.
         </p>
-        <label style={{ fontSize: 11, fontWeight: 600, color: "#475569", display: "block", marginBottom: 12 }}>
-          Email
-          <input type="email" required autoFocus autoComplete="username" value={email}
-            onChange={e => setEmail(e.target.value)} style={inputStyle} />
-        </label>
-        <label style={{ fontSize: 11, fontWeight: 600, color: "#475569", display: "block", marginBottom: 12 }}>
-          Kata sandi
-          <input type="password" required autoComplete="current-password" value={password}
-            onChange={e => setPassword(e.target.value)} style={inputStyle} />
-        </label>
+        <div style={{ display: "flex", marginBottom: 16 }}>{tab("wa", "WHATSAPP")}{tab("email", "EMAIL")}</div>
+        {mode === "email" ? (
+          <>
+            <label style={labelStyle}>
+              Email
+              <input type="email" required autoFocus autoComplete="username" value={email}
+                onChange={e => setEmail(e.target.value)} style={inputStyle} />
+            </label>
+            <label style={labelStyle}>
+              Kata sandi
+              <input type="password" required autoComplete="current-password" value={password}
+                onChange={e => setPassword(e.target.value)} style={inputStyle} />
+            </label>
+          </>
+        ) : !sentTo ? (
+          <label style={labelStyle}>
+            Nomor WhatsApp
+            <input type="tel" required autoFocus autoComplete="tel" inputMode="tel" placeholder="0812 3456 7890" value={phone}
+              onChange={e => setPhone(e.target.value)} style={inputStyle} />
+          </label>
+        ) : (
+          <>
+            <p style={{ fontSize: 12, color: "#334155", margin: "0 0 10px" }}>
+              Kode 6 digit dikirim lewat WhatsApp ke <b>{sentTo}</b>.
+            </p>
+            <label style={labelStyle}>
+              Kode
+              <input required autoFocus autoComplete="one-time-code" inputMode="numeric" maxLength={6} pattern="[0-9]{6}"
+                value={code} onChange={e => setCode(e.target.value.replace(/\D/g, ""))}
+                style={{ ...inputStyle, ...mono, fontSize: 18, letterSpacing: 6, textAlign: "center" }} />
+            </label>
+            <button type="button" onClick={() => { setSentTo(null); setCode(""); setError(""); }} style={{
+              background: "none", border: "none", padding: 0, marginBottom: 12, fontSize: 11, color: "#64748B", cursor: "pointer",
+            }}>Ganti nomor / kirim ulang</button>
+          </>
+        )}
         {error && <div role="alert" style={{ fontSize: 12, color: "#DC2626", marginBottom: 12 }}>{error}</div>}
         <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
           <button type="button" onClick={onClose} style={{
@@ -63,7 +114,7 @@ function LoginDialog({ onClose }) {
           <button type="submit" disabled={busy} style={{
             background: "#0F172A", border: "none", borderRadius: 3, padding: "8px 18px",
             fontSize: 12, fontWeight: 700, cursor: busy ? "wait" : "pointer", color: "#fff",
-          }}>{busy ? "Memeriksa..." : "Masuk"}</button>
+          }}>{submitLabel}</button>
         </div>
       </form>
     </div>,
@@ -123,7 +174,7 @@ export default function AccountPanel() {
             {tenant.name}
           </div>
           <div style={{ fontSize: 10, color: "#64748B", marginBottom: 8, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-            {user.email} · {role}
+            {user.email || (user.phone ? "+" + user.phone : "")} · {role}
           </div>
           <div style={{ display: "flex", gap: 6 }}>
             <button onClick={() => setPwOpen(v => !v)} style={button}>GANTI PASSWORD</button>
