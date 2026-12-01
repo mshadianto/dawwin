@@ -2,7 +2,9 @@ import { createClient } from "@supabase/supabase-js";
 
 // Anon key memang publik. Yang melindungi data adalah RLS per tenant
 // (supabase/migrations/0001_tenancy_rls.sql), bukan kerahasiaan key ini.
-export const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL || "https://wgbtsdrgjlmakjoxvvbv.supabase.co";
-const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY || "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6IndnYnRzZHJnamxtYWtqb3h2dmJ2Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzM0NjI1MTUsImV4cCI6MjA4OTAzODUxNX0.5sAVIDHPN8HeRRzXfhCa7V5nQ7uIL1ZmnwwwwobY8PI";
+// Backend: Supabase self-host di VPS Grigitan, di belakang Caddy (dawwin.mshadianto.id/sb).
+// Project cloud lama (wgbtsdrgjlmakjoxvvbv) sudah tidak aktif sejak Des 2026.
+export const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL || "https://dawwin.mshadianto.id/sb";
+const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY || "eyJhbGciOiAiSFMyNTYiLCAidHlwIjogIkpXVCJ9.eyJyb2xlIjogImFub24iLCAiaXNzIjogInN1cGFiYXNlIiwgImlhdCI6IDE3OTYxMjc0NDAsICJleHAiOiAyMTExNDg3NDQwfQ.uhTv4O6Nwug74OF3xxVddKpOBAeKmvNui1scOAhU-aE";
 
 export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);

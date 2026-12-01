@@ -42,7 +42,11 @@ const handler = createAiProxyHandler({
     const response = await fetch(GROQ_URL, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${groqKey}` },
-      body: JSON.stringify({ model, max_tokens, messages: [{ role: "user", content: prompt }] }),
+      // Model penalaran (gpt-oss) memakai sebagian max_tokens untuk berpikir; jaga tetap ringkas.
+      body: JSON.stringify({
+        model, max_tokens, messages: [{ role: "user", content: prompt }],
+        ...(model.startsWith("openai/gpt-oss") ? { reasoning_effort: "low" } : {}),
+      }),
       signal: AbortSignal.timeout(30_000),
     });
     if (!response.ok) {

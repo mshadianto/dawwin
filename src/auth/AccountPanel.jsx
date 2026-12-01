@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { createPortal } from "react-dom";
 import { useAuth } from "./AuthContext";
+import { supabase } from "../lib/supabase";
 
 const mono = { fontFamily: "'JetBrains Mono', monospace", letterSpacing: 0.5 };
 const inputStyle = {
@@ -70,10 +71,45 @@ function LoginDialog({ onClose }) {
   );
 }
 
+/** Ganti password akun yang sedang login (akun dari pembayaran memakai password sementara). */
+function ChangePassword({ onDone }) {
+  const [pw, setPw] = useState("");
+  const [pw2, setPw2] = useState("");
+  const [msg, setMsg] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const field = {
+    width: "100%", boxSizing: "border-box", padding: "6px 8px", marginTop: 6, borderRadius: 3,
+    border: "1px solid #334155", background: "#0B1220", color: "#F8FAFC", fontSize: 11,
+  };
+  const submit = async e => {
+    e.preventDefault();
+    if (pw.length < 10) return setMsg("Minimal 10 karakter.");
+    if (pw !== pw2) return setMsg("Kedua password tidak sama.");
+    setBusy(true);
+    const { error } = await supabase.auth.updateUser({ password: pw });
+    setBusy(false);
+    if (error) return setMsg(error.message || "Gagal mengganti password.");
+    setMsg(null); setPw(""); setPw2(""); onDone();
+    alert("Password berhasil diganti.");
+  };
+  return (
+    <form onSubmit={submit} style={{ marginTop: 8 }}>
+      <input type="password" autoComplete="new-password" placeholder="Password baru" value={pw} onChange={e => setPw(e.target.value)} style={field} />
+      <input type="password" autoComplete="new-password" placeholder="Ulangi password" value={pw2} onChange={e => setPw2(e.target.value)} style={field} />
+      {msg && <div role="alert" style={{ fontSize: 10, color: "#FCA5A5", marginTop: 6 }}>{msg}</div>}
+      <button type="submit" disabled={busy} style={{
+        marginTop: 6, width: "100%", padding: "6px 8px", borderRadius: 3, border: "none", background: "#C9A84C",
+        color: "#0F172A", fontSize: 10, fontWeight: 700, cursor: busy ? "wait" : "pointer", ...mono,
+      }}>{busy ? "MENYIMPAN..." : "SIMPAN PASSWORD"}</button>
+    </form>
+  );
+}
+
 /** Blok akun di kaki sidebar: status mode, tombol Masuk / Keluar. */
 export default function AccountPanel() {
   const { status, user, tenant, role, signOut } = useAuth();
   const [open, setOpen] = useState(false);
+  const [pwOpen, setPwOpen] = useState(false);
   const button = {
     background: "#1E293B", border: "1px solid #334155", borderRadius: 3, padding: "6px 10px",
     color: "#CBD5E1", fontSize: 10, cursor: "pointer", fontWeight: 600, ...mono,
@@ -89,7 +125,11 @@ export default function AccountPanel() {
           <div style={{ fontSize: 10, color: "#64748B", marginBottom: 8, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
             {user.email} · {role}
           </div>
-          <button onClick={signOut} style={button}>KELUAR</button>
+          <div style={{ display: "flex", gap: 6 }}>
+            <button onClick={() => setPwOpen(v => !v)} style={button}>GANTI PASSWORD</button>
+            <button onClick={signOut} style={button}>KELUAR</button>
+          </div>
+          {pwOpen && <ChangePassword onDone={() => setPwOpen(false)} />}
         </>
       ) : (
         <>

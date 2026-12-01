@@ -32,10 +32,10 @@ describe("ai-proxy", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ text: "halo", remaining: 5 });
     expect(res.headers.get("Access-Control-Allow-Origin")).toBe(ORIGIN);
-    expect(deps.callModel).toHaveBeenCalledWith({ prompt: "Ringkas temuan ini", model: "llama-3.3-70b-versatile", max_tokens: 1000 });
+    expect(deps.callModel).toHaveBeenCalledWith({ prompt: "Ringkas temuan ini", model: "openai/gpt-oss-120b", max_tokens: 1000 });
     // Identitas kuota berasal dari token yang diverifikasi, bukan dari body.
     expect(deps.getUser).toHaveBeenCalledWith("good");
-    expect(deps.consumeQuota).toHaveBeenCalledWith("u1", "llama-3.3-70b-versatile");
+    expect(deps.consumeQuota).toHaveBeenCalledWith("u1", "openai/gpt-oss-120b");
     expect(deps.refundQuota).not.toHaveBeenCalled();
   });
 
@@ -70,7 +70,7 @@ describe("ai-proxy", () => {
 
   it("menolak model di luar allowlist", async () => {
     const { deps, handle } = setup();
-    const res = await handle(post({ prompt: "x", model: "openai/gpt-oss-120b" }));
+    const res = await handle(post({ prompt: "x", model: "gpt-4o-mahal" }));
     expect(res.status).toBe(422);
     expect(deps.consumeQuota).not.toHaveBeenCalled();
   });

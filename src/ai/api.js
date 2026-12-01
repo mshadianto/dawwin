@@ -15,7 +15,7 @@ async function callSupabaseProxy(prompt) {
       "Content-Type": "application/json",
       "Authorization": `Bearer ${session.access_token}`,
     },
-    body: JSON.stringify({ prompt, model: "llama-3.3-70b-versatile", max_tokens: 1500 }),
+    body: JSON.stringify({ prompt, model: "openai/gpt-oss-120b", max_tokens: 1500 }),
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok || data.error) {

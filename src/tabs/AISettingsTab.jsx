@@ -2,10 +2,10 @@ import { Card, SectionHeader, Input, FieldGroup } from "../components/ui";
 import { callAI } from "../ai/api";
 
 const PROVIDERS = [
-  { value: "groq", label: "Groq — Llama 3.3 70B (Gratis, Cepat)", model: "llama-3.3-70b-versatile", endpoint: "https://api.groq.com/openai/v1/chat/completions", note: "Dapatkan key gratis di console.groq.com/keys" },
+  { value: "groq", label: "Groq — GPT-OSS 120B (Cepat)", model: "openai/gpt-oss-120b", endpoint: "https://api.groq.com/openai/v1/chat/completions", note: "Dapatkan key gratis di console.groq.com/keys" },
   { value: "zai", label: "z.ai — GLM-4 Plus", model: "glm-4-plus", endpoint: "https://open.z.ai/api/anthropic/v1/chat/completions", note: "Dari open.z.ai" },
   { value: "claude", label: "Claude Sonnet (built-in di Claude.ai)", model: "claude-sonnet-4-20250514", endpoint: "https://api.anthropic.com/v1/messages", note: "Tidak perlu API key. Hanya berfungsi di artifacts." },
-  { value: "supabase", label: "Supabase Edge Function (default project)", model: "llama-3.3-70b-versatile", endpoint: "(Supabase ai-proxy)", note: "Gunakan Edge Function bawaan project (tidak perlu API key)." },
+  { value: "supabase", label: "AI bawaan DAWWIN (perlu login)", model: "openai/gpt-oss-120b", endpoint: "(Supabase ai-proxy)", note: "Gunakan Edge Function bawaan project (tidak perlu API key)." },
   { value: "custom", label: "Custom (OpenAI-compatible)", model: "", endpoint: "", note: "Bebas — masukkan endpoint dan model." },
 ];
 

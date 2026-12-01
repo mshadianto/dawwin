@@ -1,7 +1,7 @@
 // Logika proxy AI tanpa ketergantungan Deno, supaya bisa diuji di Node (Vitest).
 // index.ts hanya merangkai dependensi runtime.
 
-export const DEFAULT_ALLOWED_MODELS = ["llama-3.3-70b-versatile"];
+export const DEFAULT_ALLOWED_MODELS = ["openai/gpt-oss-120b"];
 export const MAX_PROMPT_CHARS = 20_000;
 export const MAX_BODY_BYTES = 100_000;
 export const MAX_TOKENS_CAP = 2_000;

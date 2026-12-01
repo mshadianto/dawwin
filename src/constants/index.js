@@ -95,7 +95,7 @@ export const TIMELINE_TYPES = {
 };
 
 export const AI_PROVIDERS = {
-  groq: { name: "Groq", endpoint: "https://api.groq.com/openai/v1/chat/completions", model: "llama-3.3-70b-versatile", format: "openai" },
+  groq: { name: "Groq", endpoint: "https://api.groq.com/openai/v1/chat/completions", model: "openai/gpt-oss-120b", format: "openai" },
   zai: { name: "z.ai (GLM-4 Plus)", endpoint: "https://open.z.ai/api/anthropic/v1/chat/completions", model: "glm-4-plus", format: "openai" },
   claude: { name: "Claude Sonnet", endpoint: "https://api.anthropic.com/v1/messages", model: "claude-sonnet-4-20250514", format: "anthropic" },
   custom: { name: "Custom", endpoint: "", model: "", format: "openai" },
