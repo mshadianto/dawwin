@@ -172,12 +172,13 @@ export function evaluateMUS(table, { field, audited, interval, confidence = 95, 
     const expectedPoints = population / interval;
     if (Math.abs(impliedPoints - expectedPoints) > Math.max(2, 0.1 * expectedPoints)) warnings.push(`sampel menyiratkan ${fmt(round4(impliedPoints))} titik, sedangkan populasi / interval = ${fmt(round4(expectedPoints))}. INTERVAL atau tabel sampel mungkin tidak cocok.`);
   }
+  const acceptable = tolerable === undefined ? null : upper <= tolerable;
   let conclusion = "";
-  if (tolerable !== undefined) conclusion = upper <= tolerable ? ` Batas atas <= tertoleransi (${fmt(tolerable)}): saldo DAPAT DITERIMA pada keyakinan ${confidence}%.` : ` Batas atas > tertoleransi (${fmt(tolerable)}): saldo TIDAK dapat diterima tanpa perluasan pengujian atau koreksi.`;
+  if (acceptable !== null) conclusion = acceptable ? ` Batas atas <= tertoleransi (${fmt(tolerable)}): saldo DAPAT DITERIMA pada keyakinan ${confidence}%.` : ` Batas atas > tertoleransi (${fmt(tolerable)}): saldo TIDAK dapat diterima tanpa perluasan pengujian atau koreksi.`;
   return makeTable(to, [{ name: "no_baris", type: "number" }, { name: "nilai_buku", type: "number" }, { name: "nilai_audit", type: "number" }, { name: "selisih", type: "number" },
     { name: "tainting", type: "number" }, { name: "jenis", type: "text" }, { name: "proyeksi", type: "number" }, { name: "cadangan_tambahan", type: "number" }], rows, {
     note: `Evaluasi MUS ${confidence}%, interval ${fmt(interval)}: ${fmt(items)} baris diuji, ${fmt(errors.length)} bersalah saji${skipped ? `, ${fmt(skipped)} baris tanpa nilai buku positif dilewati` : ""}. Presisi dasar ${fmt(round4(basic))} + proyeksi ${fmt(round4(projected))} + cadangan tambahan ${fmt(round4(allowance))} + lebih saji strata atas ${fmt(round4(knownOver))} = BATAS ATAS SALAH SAJI ${fmt(round4(upper))}.${under ? ` Proyeksi kurang saji ${fmt(round4(under))} (dilaporkan terpisah, tidak mengurangi batas atas).` : ""}${conclusion}${warnings.length ? ` PERHATIAN: ${warnings.join(" ")}` : ""}`,
-    stats: { items, errors: errors.length, basicPrecision: round4(basic), projected: round4(projected), allowance: round4(allowance), knownOver: round4(knownOver), understatement: round4(under), upperLimit: round4(upper), acceptable: tolerable === undefined ? null : upper <= tolerable, warnings },
+    stats: { items, errors: errors.length, basicPrecision: round4(basic), projected: round4(projected), allowance: round4(allowance), knownOver: round4(knownOver), understatement: round4(under), upperLimit: round4(upper), acceptable, warnings },
   });
 }
 

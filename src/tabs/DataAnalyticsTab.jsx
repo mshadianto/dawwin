@@ -1,13 +1,19 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { scopedKey } from "../lib/tenantScope";
-import { parseCSV, toCSV } from "../analytics/csv";
+import { useAuth } from "../auth/AuthContext";
+import { toCSV } from "../analytics/csv";
 import { buildTable } from "../analytics/table";
-import { readXLSX } from "../analytics/xlsx";
+import { readAny } from "../analytics/importFile";
+import { writeXLSX } from "../analytics/xlsxWrite";
+import { workpaperSheets } from "../analytics/workpaper";
+import { newFinding, nextFindingId } from "../analytics/finding";
+import * as store from "../analytics/store";
 import { addTable, createWorkspace, fieldRef, parseScript, runScript, MAX_SCRIPT_BYTES } from "../analytics/script";
 import { BUILTIN_MACROS, sampleProcurement, sampleReceivables } from "../analytics/sample";
+import { FindingDialog, ResultChart, SheetDialog, btn, input, label } from "./DataAnalyticsParts";
 
-// Tahlil (تحليل): analitik data audit ala IDEA/ACL. Spec: docs/specs/003-data-analytics-idea-acl.md
-// Seluruh data diproses di browser; yang disimpan hanya teks macro.
+// Tahlil (تحليل): analitik data audit ala IDEA/ACL. Spec: docs/specs/003-data-analytics-idea-acl.md dan 004-tahlil-lengkap.md
+// Seluruh data diproses di browser. Yang disimpan: teks macro, dan (hanya bila pengguna mengaktifkannya) tabel di IndexedDB perangkat ini.
 
 const mono = "'JetBrains Mono', monospace";
 const serif = "'Source Serif 4', serif";
@@ -16,12 +22,6 @@ const MAX_FILE = 100 * 1024 * 1024;
 const PAGE = 100;
 const MACRO_KEY = "dawwin-macros";
 
-const btn = (primary, small) => ({
-  padding: small ? "5px 10px" : "8px 14px", borderRadius: 3, cursor: "pointer", fontFamily: mono, fontSize: small ? 10 : 11, fontWeight: 700, letterSpacing: 0.5,
-  border: primary ? "none" : `1px solid ${LINE}`, background: primary ? NAVY : "#fff", color: primary ? "#fff" : "#334155", whiteSpace: "nowrap",
-});
-const input = { padding: "7px 9px", border: "1px solid #CBD5E1", borderRadius: 3, fontSize: 12, fontFamily: "'DM Sans', sans-serif", width: "100%", boxSizing: "border-box", background: "#fff", color: NAVY };
-const label = { fontSize: 10, fontWeight: 700, color: "#475569", fontFamily: mono, letterSpacing: 0.5, display: "block", marginBottom: 4 };
 const card = { background: "#fff", border: `1px solid ${LINE}`, borderRadius: 3, padding: 16 };
 
 // Definisi form perintah. kind: field | fields | expr | number | text | date | select | table | name
@@ -29,7 +29,8 @@ const F = (key, kind, text, extra = {}) => ({ key, kind, text, ...extra });
 const COMMANDS = [
   { op: "EXTRACT", label: "Saring / ekstrak baris", hint: "Ambil baris yang memenuhi syarat.", fields: [F("if", "expr", "Syarat (IF)", { optional: true, placeholder: 'jumlah > 50000000 AND WEEKEND(tanggal)' }), F("fields", "fields", "Hanya field (opsional)", { optional: true })],
     build: v => `EXTRACT${v.fields ? ` FIELDS ${v.fields}` : ""}${v.if ? ` IF ${v.if}` : ""}` },
-  { op: "DUPLICATES", label: "Duplikat", hint: "Baris dengan kunci yang sama lebih dari sekali (mis. faktur ganda).", fields: [F("on", "fields", "Field kunci")], build: v => `DUPLICATES ON ${v.on}` },
+  { op: "DUPLICATES", label: "Duplikat", hint: "Baris dengan kunci yang sama lebih dari sekali (mis. faktur ganda). Isi \"harus berbeda\" untuk mencari kunci sama tetapi field lain berbeda, mis. vendor + jumlah sama dengan nomor faktur berbeda.", fields: [F("on", "fields", "Field kunci"), F("different", "field", "Field yang harus berbeda (opsional)", { optional: true })], build: v => `DUPLICATES ON ${v.on}${v.different ? ` DIFFERENT ${v.different}` : ""}` },
+  { op: "TOP", label: "Nilai terbesar / terkecil", hint: "Ambil n baris dengan nilai tertinggi atau terendah.", fields: [F("count", "number", "Jumlah baris", { placeholder: "10" }), F("on", "field", "Field"), F("lowest", "select", "Arah", { options: ["TERBESAR", "TERKECIL"] })], build: v => `TOP ${v.count} ON ${v.on}${v.lowest === "TERKECIL" ? " LOWEST" : ""}` },
   { op: "GAPS", label: "Nomor urut hilang", hint: "Celah pada nomor cek, PO, faktur.", fields: [F("on", "field", "Field nomor")], build: v => `GAPS ON ${v.on}` },
   { op: "SUMMARIZE", label: "Ringkas per kelompok", hint: "Jumlah baris dan total per nilai kunci.", fields: [F("on", "fields", "Kelompokkan menurut"), F("subtotal", "fields", "Total field angka (opsional)", { optional: true, type: "number" })],
     build: v => `SUMMARIZE ON ${v.on}${v.subtotal ? ` SUBTOTAL ${v.subtotal}` : ""}` },
@@ -40,6 +41,14 @@ const COMMANDS = [
   { op: "BENFORD", label: "Uji Benford", hint: "Digit terdepan aktual vs hukum Benford (indikasi angka rekayasa).", fields: [F("on", "field", "Field angka", { type: "number" }), F("leading", "select", "Digit terdepan", { options: ["1", "2"] })], build: v => `BENFORD ON ${v.on} LEADING ${v.leading || 1}` },
   { op: "OUTLIERS", label: "Pencilan", hint: "Nilai yang jauh dari kebanyakan.", fields: [F("on", "field", "Field angka", { type: "number" }), F("method", "select", "Metode", { options: ["ZSCORE", "IQR"] }), F("limit", "number", "Batas (opsional)", { optional: true, placeholder: "3 atau 1.5" })],
     build: v => `OUTLIERS ON ${v.on} METHOD ${v.method || "ZSCORE"}${v.limit ? ` LIMIT ${v.limit}` : ""}` },
+  { op: "SIZE MUS", label: "Ukuran sampel MUS", hint: "Hitung ukuran sampel dan interval dari keyakinan dan salah saji tertoleransi. Hasilnya mengisi %ukuran_sampel% untuk macro.", fields: [F("on", "field", "Field nilai buku", { type: "number" }), F("confidence", "number", "Keyakinan (%)", { optional: true, placeholder: "95" }), F("tolerable", "number", "Salah saji tertoleransi (Rp)"), F("expected", "number", "Salah saji diharapkan (Rp)", { optional: true, placeholder: "0" })],
+    build: v => `SIZE MUS ON ${v.on} CONFIDENCE ${v.confidence || 95} TOLERABLE ${v.tolerable}${v.expected ? ` EXPECTED ${v.expected}` : ""}` },
+  { op: "SIZE ATTRIBUTE", label: "Ukuran sampel atribut", hint: "Untuk uji pengendalian: tingkat penyimpangan tertoleransi dan yang diharapkan, dalam persen.", fields: [F("confidence", "number", "Keyakinan (%)", { optional: true, placeholder: "95" }), F("tolerable", "number", "Tingkat tertoleransi (%)", { placeholder: "5" }), F("expected", "number", "Tingkat diharapkan (%)", { optional: true, placeholder: "0" })],
+    build: v => `SIZE ATTRIBUTE CONFIDENCE ${v.confidence || 95} TOLERABLE ${v.tolerable}${v.expected ? ` EXPECTED ${v.expected}` : ""}` },
+  { op: "EVALUATE MUS", label: "Evaluasi sampel MUS", hint: "Tabel aktif = sampel yang sudah diisi nilai audit. Menghitung proyeksi dan batas atas salah saji. Interval ada di catatan hasil Sampel MUS.", fields: [F("on", "field", "Field nilai buku", { type: "number" }), F("audited", "field", "Field nilai audit", { type: "number" }), F("interval", "number", "Interval sampel"), F("confidence", "number", "Keyakinan (%)", { optional: true, placeholder: "95" }), F("tolerable", "number", "Salah saji tertoleransi (opsional)", { optional: true }), F("population", "number", "Total populasi (opsional, untuk cek kecocokan)", { optional: true })],
+    build: v => `EVALUATE MUS ON ${v.on} AUDITED ${v.audited} INTERVAL ${v.interval} CONFIDENCE ${v.confidence || 95}${v.tolerable ? ` TOLERABLE ${v.tolerable}` : ""}${v.population ? ` POPULATION ${v.population}` : ""}` },
+  { op: "EVALUATE ATTRIBUTE", label: "Evaluasi sampel atribut", hint: "Tabel aktif = sampel yang diuji. Isi jumlah penyimpangan, atau syarat yang menandai baris menyimpang.", fields: [F("errors", "number", "Jumlah penyimpangan", { optional: true, placeholder: "0" }), F("if", "expr", "atau syarat penyimpangan", { optional: true, placeholder: 'hasil_uji = "gagal"' }), F("confidence", "number", "Keyakinan (%)", { optional: true, placeholder: "95" }), F("tolerable", "number", "Tingkat tertoleransi (%, opsional)", { optional: true })],
+    build: v => `EVALUATE ATTRIBUTE${v.if ? "" : ` ERRORS ${v.errors || 0}`} CONFIDENCE ${v.confidence || 95}${v.tolerable ? ` TOLERABLE ${v.tolerable}` : ""}${v.if ? ` IF ${v.if}` : ""}` },
   { op: "SAMPLE RANDOM", label: "Sampel acak", hint: "Acak tanpa pengembalian; seed dicatat agar bisa diulang.", fields: [F("size", "number", "Ukuran sampel"), F("seed", "number", "Seed", { optional: true, placeholder: "1" })], build: v => `SAMPLE RANDOM SIZE ${v.size}${v.seed ? ` SEED ${v.seed}` : ""}` },
   { op: "SAMPLE MUS", label: "Sampel MUS (satuan moneter)", hint: "Peluang terpilih sebanding nilai rupiah.", fields: [F("on", "field", "Field nilai", { type: "number" }), F("size", "number", "Jumlah titik sampel"), F("seed", "number", "Seed", { optional: true, placeholder: "1" })],
     build: v => `SAMPLE MUS ON ${v.on} SIZE ${v.size}${v.seed ? ` SEED ${v.seed}` : ""}` },
@@ -71,11 +80,15 @@ function download(name, text, type = "text/plain") {
   a.href = url; a.download = name; a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+function downloadBytes(name, bytes, type) {
+  const url = URL.createObjectURL(new Blob([bytes], { type }));
+  const a = document.createElement("a");
+  a.href = url; a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+const XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 async function sha256(buffer) {
   try { const d = await crypto.subtle.digest("SHA-256", buffer); return [...new Uint8Array(d)].map(b => b.toString(16).padStart(2, "0")).join(""); } catch { return null; }
-}
-function decodeText(buffer) {
-  try { return new TextDecoder("utf-8", { fatal: true }).decode(buffer); } catch { return new TextDecoder("windows-1252").decode(buffer); }
 }
 const tableNameFrom = (file, taken) => {
   let base = file.replace(/\.[^.]+$/, "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 30) || "tabel";
@@ -146,7 +159,7 @@ function CommandForm({ table, tables, onRun }) {
   );
 }
 
-function TableView({ table, onRetype, onExport }) {
+function TableView({ table, onRetype, onExport, onExportXlsx, onFinding, findingBlocked }) {
   const [page, setPage] = useState(0);
   const pages = Math.max(1, Math.ceil(table.rows.length / PAGE));
   const p = Math.min(page, pages - 1);
@@ -162,8 +175,13 @@ function TableView({ table, onRetype, onExport }) {
           </div>
           {table.meta.note && <div style={{ fontSize: 13, color: "#1E293B", marginTop: 8, lineHeight: 1.6, background: "#FFFBEB", borderLeft: `3px solid ${GOLD}`, padding: "8px 10px" }}>{table.meta.note}</div>}
         </div>
-        <button onClick={onExport} style={btn(false, true)}>EKSPOR CSV</button>
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }}>
+          {!imported && <button onClick={onFinding} disabled={Boolean(findingBlocked)} title={findingBlocked || "Buat draf temuan dari ringkasan hasil ini"} style={{ ...btn(true, true), background: "#C9A84C", color: "#0F172A", opacity: findingBlocked ? 0.5 : 1 }}>JADIKAN TEMUAN</button>}
+          <button onClick={onExportXlsx} style={btn(false, true)}>EKSPOR XLSX</button>
+          <button onClick={onExport} style={btn(false, true)}>EKSPOR CSV</button>
+        </div>
       </div>
+      <ResultChart table={table} />
       <div style={{ overflowX: "auto", maxHeight: 460, overflowY: "auto" }}>
         <table style={{ borderCollapse: "collapse", width: "100%", fontSize: 12 }}>
           <thead>
@@ -260,7 +278,7 @@ function MacroPanel({ macros, setMacros, log, onRunMacro, notify }) {
         </div>
       ))}
       <div style={{ fontSize: 11, color: MUTED, marginTop: 10, lineHeight: 1.6 }}>
-        Macro tersimpan di browser ini saja. Hindari menulis data rahasia (nama, nomor rekening) di dalam skrip; pakai PARAM untuk nilai yang berubah tiap periode.
+        Macro bisa memanggil macro lain: <span style={{ fontFamily: mono }}>DO "nama macro" WITH parameter = nilai</span>. Macro tersimpan di browser ini saja. Hindari menulis data rahasia (nama, nomor rekening) di dalam skrip; pakai PARAM untuk nilai yang berubah tiap periode.
       </div>
 
       {running && (
@@ -296,49 +314,136 @@ function MacroPanel({ macros, setMacros, log, onRunMacro, notify }) {
   );
 }
 
-export default function DataAnalyticsTab() {
-  const [ws, setWs] = useState(createWorkspace);
-  const [view, setView] = useState(null);
-  const [log, setLog] = useState([]);
+// Ruang kerja bertahan selama halaman terbuka (pindah tab tidak menghapusnya), terpisah per tenant + pengguna.
+// Hanya di memori: muat ulang halaman mengosongkannya kecuali penyimpanan browser diaktifkan.
+const session = { key: null, ws: null, log: [], view: null };
+
+export default function DataAnalyticsTab({ data, setData }) {
+  const { status, user, canWrite } = useAuth();
+  const sessionKey = store.databaseName(user?.id || null);
+  const kept = session.key === sessionKey ? session : null;
+  const [ws, setWs] = useState(() => kept?.ws || createWorkspace());
+  const [view, setView] = useState(kept?.view ?? null);
+  const [log, setLog] = useState(kept?.log || []);
+  useEffect(() => { Object.assign(session, { key: sessionKey, ws, log, view }); }, [sessionKey, ws, log, view]);
   const [macros, setMacros] = useState(loadMacros);
   const [message, setMessage] = useState(null);
   const [busy, setBusy] = useState(false);
   const [cli, setCli] = useState("");
   const [panel, setPanel] = useState("perintah");
+  const [picks, setPicks] = useState([]);            // workbook multi-lembar yang menunggu pilihan
+  const [findingFor, setFindingFor] = useState(null);
   const fileRef = useRef(null);
 
   const tables = useMemo(() => [...ws.tables.values()], [ws]);
   const active = ws.current ? ws.tables.get(ws.current) : null;
   const shown = (view && ws.tables.get(view)) || active;
   const notify = text => setMessage(text);
+  const allMacros = useMemo(() => [...BUILTIN_MACROS, ...macros], [macros]);
 
+  // Simpan tabel di browser: opt-in, satu database per tenant + pengguna, tanpa penghapusan implisit.
+  const dbName = sessionKey;
+  const flagKey = `${scopedKey(store.PERSIST_FLAG)}${user?.id ? `:${user.id}` : ""}`;
+  const [persist, setPersist] = useState(() => { try { return localStorage.getItem(flagKey) === "1"; } catch { return false; } });
+  const [restored, setRestored] = useState(false);
+  const saved = useRef(new Map());
+  const saveFailed = useRef(false);
+
+  const restore = async () => {
+    const stored = await store.loadAll(dbName);
+    saved.current = new Map(stored.tables.map(t => [t.name.toLowerCase(), t]));
+    setWs(prev => {
+      const merged = new Map(saved.current);
+      for (const [name, table] of prev.tables) merged.set(name, table);            // yang sedang terbuka menang
+      const current = prev.current || (stored.state?.current && merged.has(stored.state.current) ? stored.state.current : merged.keys().next().value ?? null);
+      return { tables: merged, current };
+    });
+    if (Array.isArray(stored.state?.log)) setLog(prev => (prev.length ? prev : stored.state.log));
+    return stored.tables.length;
+  };
+
+  useEffect(() => {
+    if (!persist) return;
+    let alive = true;
+    restore().then(n => { if (alive) { setRestored(true); if (n) notify(`${n} tabel dimuat kembali dari penyimpanan browser ini.`); } })
+      .catch(err => { if (alive) { setRestored(true); notify(`Data tersimpan tidak bisa dibaca: ${err.message}`); } });
+    return () => { alive = false; };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!persist || !restored) return;
+    const timer = setTimeout(() => {
+      const put = store.planSave(saved.current, ws.tables);
+      store.saveTables(dbName, put, { current: ws.current, log: log.slice(-500) })
+        .then(() => { for (const t of put) saved.current.set(t.name.toLowerCase(), t); saveFailed.current = false; })
+        .catch(err => { if (!saveFailed.current) notify(`Tabel tidak tersimpan di browser (${err.message}). Data tetap ada selama tab ini terbuka.`); saveFailed.current = true; });
+    }, 800);
+    return () => clearTimeout(timer);
+  }, [ws, log, persist, restored]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const togglePersist = async on => {
+    if (on) {
+      if (!confirm("Simpan tabel di browser ini?\n\nData akan tetap ada setelah tab ditutup dan bisa dibuka oleh siapa pun yang memakai profil browser ini" + (user ? " dengan akun Anda" : "") + ". Jangan aktifkan di komputer bersama.")) return;
+      try { localStorage.setItem(flagKey, "1"); } catch { return notify("Browser menolak menyimpan pilihan ini."); }
+      setPersist(true);
+      try { await restore(); } catch (err) { notify(`Penyimpanan browser tidak tersedia: ${err.message}`); }
+      setRestored(true);
+      return;
+    }
+    const wipe = confirm("Penyimpanan dimatikan.\n\nHapus juga data yang sudah tersimpan di browser ini? (Tabel yang sedang terbuka tetap ada sampai tab ditutup.)");
+    try { localStorage.removeItem(flagKey); } catch { /* abaikan */ }
+    setPersist(false); setRestored(false);
+    if (wipe) { try { await store.destroy(dbName); saved.current = new Map(); notify("Data tersimpan sudah dihapus dari browser ini."); } catch (err) { notify(`Gagal menghapus: ${err.message}`); } }
+  };
+
+  const logNote = note => setLog(prev => [...prev, { line: 0, text: `COMMENT ${note}`, ok: true, message: "", at: new Date().toISOString(), importNote: true }]);
   const register = (table, note) => {
     setWs(prev => ({ ...addTable(prev, table), current: table.name }));
     setView(table.name);
-    setLog(prev => [...prev, { line: 0, text: `COMMENT ${note}`, ok: true, message: "", at: new Date().toISOString(), importNote: true }]);
+    logNote(note);
+  };
+
+  const importParsed = (parsed, file, hash, taken, sheet) => {
+    if (!parsed.headers.length) throw new Error(sheet ? `lembar "${sheet}" kosong` : "berkas kosong");
+    const name = tableNameFrom(sheet && parsed.sheetNames?.length > 1 ? `${file.name.replace(/\.[^.]+$/, "")}_${sheet}` : file.name, taken);
+    taken.add(name);
+    const table = buildTable(name, parsed.headers, parsed.rows, { file: file.name, bytes: file.size, sha256: hash, sheet: parsed.sheet });
+    register(table, `IMPOR ${file.name} sebagai ${name}: ${table.rows.length} baris, ${table.columns.length} kolom, ${file.size} byte${hash ? `, SHA-256 ${hash}` : ""}${parsed.sheet ? `, lembar "${parsed.sheet}"` : ""}${parsed.kind === "html" ? ", isi berkas berupa tabel HTML" : ""}`);
   };
 
   const importFiles = async e => {
     const files = [...(e.target.files || [])];
     e.target.value = "";
     setBusy(true); setMessage(null);
-    let taken = new Set(ws.tables.keys());
+    const taken = new Set(ws.tables.keys());
+    const waiting = [];
     for (const file of files) {
       try {
         if (file.size > MAX_FILE) throw new Error("berkas lebih dari 100 MB");
         const buffer = await file.arrayBuffer();
-        const isXlsx = /\.xlsx$/i.test(file.name);
-        if (/\.xls$/i.test(file.name)) throw new Error("format .xls lama belum didukung; simpan ulang sebagai .xlsx atau .csv");
-        const parsed = isXlsx ? await readXLSX(buffer) : parseCSV(decodeText(buffer));
-        if (!parsed.headers.length) throw new Error("berkas kosong");
-        const name = tableNameFrom(file.name, taken);
-        taken.add(name);
+        const parsed = await readAny(buffer);
         const hash = await sha256(buffer);
-        const table = buildTable(name, parsed.headers, parsed.rows, { file: file.name, bytes: file.size, sha256: hash, sheet: parsed.sheet });
-        register(table, `IMPOR ${file.name} sebagai ${name}: ${table.rows.length} baris, ${table.columns.length} kolom, ${file.size} byte${hash ? `, SHA-256 ${hash}` : ""}${parsed.sheet ? `, lembar "${parsed.sheet}"` : ""}`);
-        if (parsed.sheetNames?.length > 1) notify(`${file.name}: hanya lembar pertama ("${parsed.sheet}") yang dibaca dari ${parsed.sheetNames.length} lembar.`);
+        if (parsed.sheetNames?.length > 1) { waiting.push({ fileName: file.name, size: file.size, buffer, hash, names: parsed.sheetNames }); continue; }
+        importParsed(parsed, file, hash, taken, null);
       } catch (err) {
         notify(`Gagal mengimpor ${file.name}: ${err.message}`);
+      }
+    }
+    if (waiting.length) setPicks(prev => [...prev, ...waiting]);
+    setBusy(false);
+  };
+
+  const importSheets = async names => {
+    const pick = picks[0];
+    setPicks(prev => prev.slice(1));
+    setBusy(true);
+    const taken = new Set(ws.tables.keys());
+    for (const sheet of names) {
+      try {
+        const parsed = await readAny(pick.buffer, { sheetName: sheet });
+        importParsed(parsed, { name: pick.fileName, size: pick.size }, pick.hash, taken, sheet);
+      } catch (err) {
+        notify(`Gagal mengimpor lembar "${sheet}" dari ${pick.fileName}: ${err.message}`);
       }
     }
     setBusy(false);
@@ -351,13 +456,13 @@ export default function DataAnalyticsTab() {
     for (const t of [vendor, piutang, pengadaan]) next = addTable(next, t);
     setWs({ ...next, current: "pengadaan" });
     setView("pengadaan");
-    setLog(prev => [...prev, { line: 0, text: "COMMENT Data contoh sintetis dimuat: pengadaan (600), vendor (12), piutang (180)", ok: true, message: "", at: new Date().toISOString(), importNote: true }]);
-    notify("Data contoh dimuat. Coba macro \"Uji Pengadaan\" di tab MACRO: ada 9 jenis anomali yang sengaja ditanam.");
+    logNote("Data contoh sintetis dimuat: pengadaan (600), vendor (12), piutang (180)");
+    notify("Data contoh dimuat. Coba macro \"Uji Pengadaan\" di tab MACRO: ada 10 jenis anomali yang sengaja ditanam.");
   };
 
   const execute = (script, params) => {
     setMessage(null);
-    const r = runScript(script, ws, { params });
+    const r = runScript(script, ws, { params, macros: allMacros });
     setWs(r.ws);
     setLog(prev => [...prev, ...r.log]);
     const last = [...r.log].reverse().find(l => l.ok && l.output);
@@ -375,13 +480,37 @@ export default function DataAnalyticsTab() {
       const types = t.columns.map((c, i) => (i === index ? type : c.type));
       const rebuilt = buildTable(t.name, t.raw.headers, t.raw.rows, { ...t.meta }, types);
       setWs(prev => ({ ...prev, tables: new Map(prev.tables).set(t.name, rebuilt) }));
-      setLog(prev => [...prev, { line: 0, text: `COMMENT Tipe kolom ${t.columns[index].name} di ${t.name} diubah menjadi ${TYPE_LABEL[type]}`, ok: true, message: "", at: new Date().toISOString(), importNote: true }]);
+      logNote(`Tipe kolom ${t.columns[index].name} di ${t.name} diubah menjadi ${TYPE_LABEL[type]}`);
     } catch (err) { notify(err.message); }
   };
 
   const removeTable = name => {
     setWs(prev => { const m = new Map(prev.tables); m.delete(name); return { tables: m, current: prev.current === name ? (m.keys().next().value ?? null) : prev.current }; });
     if (view === name) setView(null);
+    if (persist) { saved.current.delete(name); store.removeTable(dbName, name).catch(() => {}); }      // hapus hanya atas tindakan pengguna
+  };
+
+  const exportXlsx = async table => {
+    try { downloadBytes(`${table.name}.xlsx`, await writeXLSX([{ name: table.name, table }]), XLSX_TYPE); } catch (err) { notify(err.message); }
+  };
+  const results = tables.filter(t => t.meta.source !== "impor");
+  const exportWorkpaper = async () => {
+    setBusy(true);
+    try {
+      downloadBytes(`kertas-kerja-analitik-${new Date().toISOString().slice(0, 10)}.xlsx`, await writeXLSX(workpaperSheets(tables, log)), XLSX_TYPE);
+      logNote(`Kertas kerja diekspor: ${results.length} tabel hasil`);
+    } catch (err) { notify(err.message); }
+    setBusy(false);
+  };
+
+  // Temuan: mode tanpa login menyimpan lokal; mode akun butuh hak tulis.
+  const findingBlocked = !setData || !Array.isArray(data?.findings) ? "Tab Temuan tidak tersedia." : status !== "demo" && !canWrite ? "Peran Anda hanya bisa membaca; minta auditor atau admin menyimpan temuan." : null;
+  const saveFinding = draft => {
+    const today = new Date().toISOString().slice(0, 10);
+    setData(d => ({ ...d, findings: [...d.findings, newFinding(nextFindingId(d.findings), draft, today)] }));
+    logNote(`Draf temuan dibuat dari tabel ${findingFor.name}`);
+    setFindingFor(null);
+    notify(`Draf temuan tersimpan. Lengkapi kriteria, sebab, akibat, dan rekomendasinya di tab Temuan.`);
   };
 
   const exportLog = () => download(`dawwin-log-analitik-${new Date().toISOString().slice(0, 10)}.txt`,
@@ -399,14 +528,18 @@ export default function DataAnalyticsTab() {
         <span style={{ fontFamily: mono, fontSize: 10, letterSpacing: 2, background: NAVY, color: "#fff", padding: "3px 8px", borderRadius: 3 }}>TAHLIL · تحليل</span>
       </div>
       <p style={{ color: "#475569", fontSize: 14, margin: "6px 0 16px", lineHeight: 1.6 }}>
-        Uji data transaksi ala IDEA/ACL: duplikat, celah nomor, Benford, stratifikasi, aging, sampling, pencocokan antartabel, dan macro yang bisa dijalankan ulang.
+        Uji data transaksi ala IDEA/ACL: duplikat, celah nomor, Benford, stratifikasi, aging, ukuran dan evaluasi sampel, pencocokan antartabel, dan macro yang bisa dijalankan ulang.
         Data Anda diproses di browser ini dan tidak dikirim ke server.
       </p>
 
       <div style={{ ...card, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 12 }}>
-        <button onClick={() => fileRef.current?.click()} disabled={busy} style={btn(true)}>{busy ? "MEMBACA..." : "IMPOR CSV / XLSX"}</button>
-        <input ref={fileRef} type="file" accept=".csv,.txt,.tsv,.xlsx" multiple onChange={importFiles} style={{ display: "none" }} />
+        <button onClick={() => fileRef.current?.click()} disabled={busy} style={btn(true)}>{busy ? "MEMPROSES..." : "IMPOR CSV / EXCEL"}</button>
+        <input ref={fileRef} type="file" accept=".csv,.txt,.tsv,.xlsx,.xls,.htm,.html" multiple onChange={importFiles} style={{ display: "none" }} />
         <button onClick={loadSample} style={btn(false)}>MUAT DATA CONTOH</button>
+        <button onClick={exportWorkpaper} disabled={busy || !results.length} title="Satu berkas Excel: ringkasan, sumber data, log, dan semua tabel hasil" style={{ ...btn(false), opacity: results.length ? 1 : 0.5 }}>KERTAS KERJA (XLSX)</button>
+        <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, color: "#475569", cursor: "pointer" }} title="Mati: data hilang saat tab ditutup. Hidup: tabel disimpan di browser ini saja, tidak pernah ke server.">
+          <input type="checkbox" checked={persist} onChange={e => togglePersist(e.target.checked)} aria-label="Simpan data di browser ini" /> Simpan data di browser ini
+        </label>
         <div style={{ flex: 1 }} />
         {tables.map(t => (
           <span key={t.name} style={{ display: "inline-flex", alignItems: "center", borderRadius: 999, border: `1px solid ${t.name === ws.current ? NAVY : "#CBD5E1"}`, background: shown?.name === t.name ? "#F1F5F9" : "#fff", overflow: "hidden" }}>
@@ -466,13 +599,16 @@ export default function DataAnalyticsTab() {
               </div>
             </div>
           )}
-          {shown ? <TableView key={shown.name + shown.rows.length} table={shown} onRetype={retype} onExport={() => download(`${shown.name}.csv`, toCSV(shown), "text/csv")} />
+          {shown ? <TableView key={shown.name + shown.rows.length} table={shown} onRetype={retype} onExport={() => download(`${shown.name}.csv`, toCSV(shown), "text/csv")}
+              onExportXlsx={() => exportXlsx(shown)} onFinding={() => setFindingFor(shown)} findingBlocked={findingBlocked} />
             : <div style={{ ...card, textAlign: "center", padding: 40, color: MUTED }}>
                 <div style={{ fontFamily: serif, fontSize: 18, color: NAVY, marginBottom: 6 }}>Belum ada data</div>
-                Impor berkas CSV atau XLSX, atau muat data contoh untuk mencoba.
+                Impor berkas CSV atau Excel (.xlsx, .xls), atau muat data contoh untuk mencoba.
               </div>}
         </div>
       </div>
+      {picks[0] && <SheetDialog key={picks[0].fileName + picks.length} pick={picks[0]} onConfirm={importSheets} onClose={() => setPicks(prev => prev.slice(1))} />}
+      {findingFor && <FindingDialog table={findingFor} synced={status === "tenant"} onSave={saveFinding} onClose={() => setFindingFor(null)} />}
     </div>
   );
 }

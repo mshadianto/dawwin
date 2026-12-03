@@ -58,9 +58,10 @@ Tabs are defined in `src/constants/index.js` (TABS array) and routed in `App.jsx
 
 ### Data Analytics (Tahlil)
 
-- `src/analytics/` — mesin analitik ala IDEA/ACL, murni JS tanpa DOM: `csv.js`, `xlsx.js` (pembaca minimal), `table.js` (tipe), `expr.js` (ekspresi, tanpa eval), `commands.js` (uji audit), `script.js` (bahasa macro), `sample.js` (data contoh + macro bawaan). Spec: `docs/specs/003-data-analytics-idea-acl.md`.
-- `src/tabs/DataAnalyticsTab.jsx` — UI. Data pengguna hanya di memori browser; yang disimpan hanya teks macro (`scopedKey("dawwin-macros")`). Jangan pernah mengirim isi tabel ke Supabase atau AI.
-- Perintah baru: tambah di `commands.js` + `CLAUSES` di `script.js` + form di `COMMANDS` tab + test dengan angka hitung tangan.
+- `src/analytics/` — mesin analitik ala IDEA/ACL, murni JS tanpa DOM: `csv.js`, `xlsx.js`, `xls.js` (BIFF8), `importFile.js` (kenali isi berkas, tabel HTML), `xlsxWrite.js`, `table.js` (tipe), `expr.js` (ekspresi, tanpa eval), `commands.js` (uji audit), `sampling.js` (ukuran dan evaluasi sampel), `script.js` (bahasa macro, `DO`), `finding.js`, `workpaper.js`, `store.js` (IndexedDB), `sample.js` (data contoh + macro bawaan). Spec: `docs/specs/003-data-analytics-idea-acl.md`, `docs/specs/004-tahlil-lengkap.md`.
+- `src/tabs/DataAnalyticsTab.jsx` + `DataAnalyticsParts.jsx` — UI. Data pengguna diproses di browser. Yang tersimpan: teks macro (`scopedKey("dawwin-macros")`) dan, hanya bila pengguna mengaktifkan saklarnya, tabel di IndexedDB perangkat itu (satu database per tenant + pengguna; tidak ada penghapusan otomatis). Jangan pernah mengirim isi tabel ke Supabase atau AI. "Jadikan Temuan" hanya menyimpan teks ringkasan yang sudah dilihat pengguna.
+- Pembaca berkas (`xls.js`, `xlsx.js`, `importFile.js`) memperlakukan berkas sebagai tidak tepercaya: cek batas tiap offset, batas ukuran, anti loop. Perubahan di sana wajib lolos test fuzz di `tests/analytics-files.test.js`.
+- Perintah baru: tambah di `commands.js`/`sampling.js` + `CLAUSES` di `script.js` + form di `COMMANDS` tab + test dengan angka hitung tangan atau tabel baku.
 
 ### Design conventions
 

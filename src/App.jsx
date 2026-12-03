@@ -270,7 +270,7 @@ function MainShell() {
         <div style={{ padding: "28px 32px 40px", maxWidth: isLHATab ? 1200 : 960 }}>
           {locked
             ? <UpgradePanel tabId={activeTabId} tabLabel={activeTabDef?.label || activeTabId} />
-            : isLHATab ? <ActiveTab /> : <ActiveTab data={data} setData={setData} />}
+            : isLHATab && activeTabId !== "dataanalytics" ? <ActiveTab /> : <ActiveTab data={data} setData={setData} />}
         </div>
       </div>
     </div>

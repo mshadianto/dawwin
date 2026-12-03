@@ -38,6 +38,7 @@ describe("ukuran sampel", () => {
     expect(n(90, 5, 0)).toEqual({ size: 45, allowed: 0 });
     expect(n(95, 5, 2)).toEqual({ size: 181, allowed: 4 });      // 0,02 * n tidak boleh terpeleset floating point
     expect(n(95, 7, 3)).toEqual({ size: 129, allowed: 4 });
+    expect(n(90, 5, 3.5)).toEqual({ size: 400, allowed: 14 });   // 0,035 * 400 = 14,000000000000002: tanpa toleransi jadi 15 dan n = 423
   });
   it("atribut: masukan tidak masuk akal ditolak", () => {
     expect(() => sizeAttribute(pop, { tolerable: 5, expected: 5, to: "u" })).toThrow(/EXPECTED harus kurang/);
@@ -92,6 +93,8 @@ describe("evaluasi MUS (hitung tangan di spec 004)", () => {
     const no = evaluateMUS(sample, { field: "buku", audited: "audit", interval: 100000, tolerable: 412999, to: "e" });
     expect(no.meta.stats.acceptable).toBe(false);
     expect(no.meta.note).toMatch(/TIDAK dapat diterima/);
+    expect(ok.meta.note).toMatch(/DAPAT DITERIMA/);
+    expect(ok.meta.note).not.toMatch(/TIDAK dapat diterima/);
   });
   it("tanpa salah saji: batas atas = presisi dasar", () => {
     const clean = T("s", ["buku", "audit"], [[100, 100], [200, 200]]);
@@ -111,6 +114,15 @@ describe("evaluasi MUS (hitung tangan di spec 004)", () => {
     expect(r.meta.stats.warnings.join(" ")).not.toMatch(/menyiratkan/);
     const wrong = evaluateMUS(neg, { field: "buku", audited: "audit", interval: 1000, population: 500000, to: "e" });
     expect(wrong.meta.stats.warnings.join(" ")).toMatch(/menyiratkan 2 titik.*500/);
+  });
+  it("nilai buku tepat sama dengan interval masuk strata atas (tidak diproyeksikan)", () => {
+    const edge = T("s", ["buku", "audit"], [[1000, 900], [400, 400]]);
+    const r = evaluateMUS(edge, { field: "buku", audited: "audit", interval: 1000, confidence: 95, to: "e" });
+    expect(r.meta.stats).toMatchObject({ projected: 0, allowance: 0, knownOver: 100, upperLimit: 3100 });
+  });
+  it("cek kecocokan populasi menghitung baris strata atas sebagai buku / interval titik", () => {
+    const big = T("s", ["buku", "audit"], [[5000, 5000]]);
+    expect(evaluateMUS(big, { field: "buku", audited: "audit", interval: 1000, population: 5000, to: "e" }).meta.stats.warnings).toEqual([]);
   });
   it("masukan tidak valid", () => {
     expect(() => evaluateMUS(sample, { field: "buku", audited: "audit", interval: 0, to: "e" })).toThrow(/INTERVAL/);

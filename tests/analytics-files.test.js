@@ -73,6 +73,59 @@ describe("pembaca .xls (BIFF8)", () => {
   });
 });
 
+// Workbook BIFF8 minimal dalam kontainer CFB, untuk kasus yang tidak dihasilkan LibreOffice.
+function tinyXLS(globals, sheet) {
+  const rec = (id, data) => [id & 0xff, id >> 8, data.length & 0xff, data.length >> 8, ...data];
+  const u16 = n => [n & 0xff, (n >> 8) & 0xff], u32 = n => [...u16(n & 0xffff), ...u16(n >>> 16)];
+  const bof = type => rec(0x0809, [...u16(0x0600), ...u16(type), ...new Array(12).fill(0)]);
+  const build = offset => [...bof(5), ...rec(0x0085, [...u32(offset), 0, 0, 1, 0, 0x41]), ...globals(rec, u16, u32), ...rec(0x000a, [])];
+  const head = build(build(0).length);
+  const stream = [...head, ...bof(0x10), ...sheet(rec, u16, u32), ...rec(0x000a, [])];
+  while (stream.length < 4608) stream.push(0);                       // >= 4096 supaya tidak masuk mini stream
+  const sectors = Math.ceil(stream.length / 512);
+  const out = new Uint8Array(512 * (3 + sectors)), dv = new DataView(out.buffer);
+  out.set([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
+  dv.setUint16(24, 0x3e, true); dv.setUint16(26, 3, true); dv.setUint16(28, 0xfffe, true); dv.setUint16(30, 9, true); dv.setUint16(32, 6, true);
+  dv.setUint32(44, 1, true); dv.setUint32(48, 1, true); dv.setUint32(56, 4096, true); dv.setUint32(60, 0xfffffffe, true); dv.setUint32(68, 0xfffffffe, true);
+  for (let i = 0; i < 109; i++) dv.setUint32(76 + i * 4, i ? 0xffffffff : 0, true);
+  const fat = 512;                                                    // sektor 0 = FAT, 1 = direktori, 2.. = stream
+  for (let i = 0; i < 128; i++) dv.setUint32(fat + i * 4, 0xffffffff, true);
+  dv.setUint32(fat, 0xfffffffd, true); dv.setUint32(fat + 4, 0xfffffffe, true);
+  for (let i = 0; i < sectors; i++) dv.setUint32(fat + (2 + i) * 4, i === sectors - 1 ? 0xfffffffe : 3 + i, true);
+  const entry = (n, name, type, start, size) => {
+    const o = 1024 + n * 128;
+    [...name].forEach((ch, i) => dv.setUint16(o + i * 2, ch.charCodeAt(0), true));
+    dv.setUint16(o + 64, (name.length + 1) * 2, true); out[o + 66] = type; dv.setUint32(o + 116, start, true); dv.setUint32(o + 120, size, true);
+  };
+  entry(0, "Root Entry", 5, 0xfffffffe, 0); entry(1, "Workbook", 2, 2, stream.length);
+  out.set(stream, 1536);
+  return out;
+}
+
+describe("pembaca .xls: kasus buatan", () => {
+  const labels = rec => [...rec(0x00fd, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), ...rec(0x00fd, [1, 0, 0, 0, 0, 0, 1, 0, 0, 0])];
+  it("teks yang menyambung ke CONTINUE boleh berganti lebar karakter (byte opsi baru)", () => {
+    const sst = (rec, u16, u32) => [
+      ...rec(0x00fc, [...u32(2), ...u32(2), ...u16(6), 0, 0x41, 0x42, 0x43]),                        // "ABC" 8-bit, 3 karakter lagi menyusul
+      ...rec(0x003c, [1, 0x44, 0, 0xc9, 0, 0x46, 0, ...u16(2), 0, 0x6f, 0x6b]),                      // lanjut 16-bit "DÉF", lalu teks kedua "ok"
+    ];
+    const r = readXLS(tinyXLS(sst, labels));
+    expect(r.sheetNames).toEqual(["A"]);
+    expect(r.headers).toEqual(["ABCDÉF"]);
+    expect(r.rows).toEqual([["ok"]]);
+  });
+  it("berkata sandi dan versi lama ditolak dengan pesan jelas", () => {
+    expect(() => readXLS(tinyXLS(rec => rec(0x002f, [0, 0]), labels))).toThrow(/berkata sandi/);
+    const old = tinyXLS(() => [], labels);
+    old[1536 + 4] = 0; old[1536 + 5] = 5;                              // BOF versi 0x0500 (Excel 95)
+    expect(() => readXLS(old)).toThrow(/versi lama/);
+  });
+  it("lembar sangat lebar dengan banyak baris ditolak sebelum memori habis", () => {
+    const wide = (rec, u16) => { const out = []; for (let r = 0; r < 1300; r++) out.push(...rec(0x0203, [...u16(r), ...u16(16383), 0, 0, 0, 0, 0, 0, 0, 0, 0xf0, 0x3f])); return out; };
+    expect(() => readXLS(tinyXLS(() => [], wide))).toThrow(/20 juta sel/);
+  });
+});
+
 describe("mengenali isi berkas", () => {
   it("dari byte, bukan dari ekstensi", async () => {
     expect(sniff(XLS)).toBe("xls");
@@ -104,6 +157,9 @@ describe("tabel HTML berekstensi .xls", () => {
     expect(r.headers).toEqual(["No", "Nama & Alamat", "", "Jumlah"]);
     expect(r.rows).toEqual([["1", "PT A Jakarta", "", "1.250.000,50"], ["2", "BA", "", ""], ["dalam", "", "", ""], ["3", "", "", ""]]);
     expect(buildTable("t", r.headers, [r.rows[0]]).rows[0][3]).toBe(1250000.5);
+  });
+  it("sel di luar tabel diabaikan", () => {
+    expect(readHTMLTable("<td>luar</td><tr><td>juga luar</td></tr><table><tr><td>a</td></tr><tr><td>b</td></tr></table>")).toEqual({ headers: ["a"], rows: [["b"]] });
   });
   it("tanpa tabel = error; tag tak tertutup tidak membuat macet", () => {
     expect(() => readHTMLTable("<html><p>halo</p></html>")).toThrow(/tidak memuat tabel/);
@@ -157,6 +213,19 @@ describe("ekspor XLSX", () => {
   it("tanpa tabel = error", async () => {
     await expect(writeXLSX([])).rejects.toThrow(/Tidak ada tabel/);
   });
+  it("tanpa CompressionStream: ditulis tanpa kompresi dan tetap terbaca; tanggal sebelum 1 Maret 1900 berupa teks", async () => {
+    const original = globalThis.CompressionStream;
+    globalThis.CompressionStream = undefined;
+    let bytes;
+    try { bytes = await writeXLSX([{ name: "t", table: makeTable("t", [{ name: "tgl", type: "date" }, { name: "teks", type: "text" }], [["1900-02-28", "=1+1"], ["2026-01-15", "x"]]) }]); }
+    finally { globalThis.CompressionStream = original; }
+    const raw = new TextDecoder().decode(bytes);
+    expect(raw).toContain('<c r="A2" t="inlineStr"><is><t xml:space="preserve">1900-02-28</t></is></c>');     // nomor seri Excel di rentang ini bergeser sehari
+    expect(raw).toContain('<c r="A3" s="1"><v>46037</v></c>');
+    expect(raw).toContain('<t xml:space="preserve">=1+1</t>');
+    expect(raw).not.toContain("<f>");                                                                             // tidak pernah ada sel formula
+    expect((await readXLSX(bytes)).rows).toEqual([["1900-02-28", "=1+1"], ["2026-01-15", "x"]]);
+  });
 });
 
 describe("penyimpanan di browser", () => {
@@ -175,5 +244,55 @@ describe("penyimpanan di browser", () => {
     expect(databaseName("u1")).toBe("dawwin-tahlil:t9:u1");
     expect(databaseName("u2")).not.toBe(databaseName("u1"));
     setActiveTenant(null);
+  });
+});
+
+import { findingDraft, newFinding, nextFindingId, testLabel } from "../src/analytics/finding.js";
+import { workpaperSheets } from "../src/analytics/workpaper.js";
+import { runScript, createWorkspace, addTable } from "../src/analytics/script.js";
+
+describe("draf temuan dari hasil uji", () => {
+  const src = buildTable("pengadaan", ["faktur", "vendor"], [["F1", "PT Rahasia Sekali"], ["F1", "PT Rahasia Sekali"], ["F2", "CV Lain"]]);
+  const run = runScript('OPEN pengadaan\nDUPLICATES ON faktur TO ganda\nEXTRACT IF vendor = "PT Rahasia Sekali" TO saring', addTable(createWorkspace(), src), { now: () => "2026-12-03T07:00:00.000Z" });
+  it("draf bawaan hanya ringkasan: tanpa isi baris dan tanpa teks perintah", () => {
+    const d = findingDraft(run.ws.tables.get("saring"));
+    expect(d.title).toBe("[Analitik] Penyaringan baris pada pengadaan");
+    expect(d.condition).toBe("Penyaringan baris atas tabel pengadaan (3 baris) menghasilkan 2 baris pada tabel hasil saring.\n2 dari 3 baris memenuhi syarat.\nDijalankan 2026-12-03 dengan DAWWIN Data Analytics.");
+    expect(JSON.stringify(d)).not.toContain("Rahasia");
+    expect(findingDraft(run.ws.tables.get("saring"), { includeCommand: true }).condition).toContain('Perintah: EXTRACT IF vendor = "PT Rahasia Sekali" TO saring');
+    expect(findingDraft(run.ws.tables.get("ganda")).condition).toContain("1 kelompok duplikat, 2 baris.");
+  });
+  it("label uji dan ID berikutnya", () => {
+    expect(testLabel("sample mus on x size 3")).toBe("Sampel MUS");
+    expect(testLabel("EVALUATE ATTRIBUTE ERRORS 1")).toBe("Evaluasi sampel atribut");
+    expect(testLabel("")).toBe("Uji analitik");
+    expect(nextFindingId([])).toBe("F001");
+    expect(nextFindingId([{ id: "F001" }, { id: "F007" }, { id: "X9" }, { id: "F003" }, null])).toBe("F008");   // tidak bertabrakan setelah ada yang dihapus
+    expect(nextFindingId([{ id: "F999" }])).toBe("F1000");
+  });
+  it("temuan baru berbentuk sama dengan buatan tab Temuan", () => {
+    const f = newFinding("F002", { title: "j", condition: "k" }, "2026-12-03");
+    expect(Object.keys(f).sort()).toEqual(["cause", "condition", "cosoComponents", "createdDate", "criteria", "domain", "effect", "id", "managementResponse", "pic", "rating", "recommendation", "riskCategories", "status", "targetDate", "title"].sort());
+    expect(f).toMatchObject({ id: "F002", rating: "medium", status: "open", title: "j", condition: "k", createdDate: "2026-12-03" });
+  });
+});
+
+describe("kertas kerja", () => {
+  it("ringkasan, sumber, log, lalu tiap tabel hasil; tabel impor tidak disalin; tabel besar dipotong", async () => {
+    const src = buildTable("trx", ["n"], Array.from({ length: 30 }, (_, i) => [String(i + 1)]), { file: "trx.csv", bytes: 99, sha256: "abc" });
+    const run = runScript("OPEN trx\nEXTRACT IF n > 5 TO besar\nTOP 3 ON n TO tiga\nEXTRACT IF tidak_ada = 1", addTable(createWorkspace(), src), { now: () => "2026-12-03T07:00:00.000Z" });
+    const sheets = workpaperSheets([...run.ws.tables.values()], run.log, { maxRows: 10, exportedAt: "2026-12-03T08:00:00.000Z" });
+    expect(sheets.map(s => s.name)).toEqual(["Ringkasan", "Sumber Data", "Log", "besar", "tiga"]);
+    expect(sheets[0].table.rows).toEqual([
+      ["besar", "EXTRACT IF n > 5 TO besar", "trx", 30, 25, "25 dari 30 baris memenuhi syarat.", "2026-12-03T07:00:00.000Z", "dipotong: 10 baris pertama"],
+      ["tiga", "TOP 3 ON n TO tiga", "trx", 30, 3, "3 baris dengan n terbesar dari 30 baris berisi.", "2026-12-03T07:00:00.000Z", "lengkap"],
+    ]);
+    expect(sheets[1].table.rows).toEqual([["trx", "trx.csv", "", 99, "abc", 30, 1]]);
+    expect(sheets[2].table.rows.map(r => r[1])).toEqual(["INFO", "OK", "OK", "OK", "GAGAL"]);
+    expect(sheets[3].table.rows.length).toBe(10);
+    expect(run.ws.tables.get("besar").rows.length).toBe(25);          // tabel asli tidak ikut terpotong
+    const bytes = await writeXLSX(sheets);
+    expect((await readXLSX(bytes)).sheetNames).toEqual(["Ringkasan", "Sumber Data", "Log", "besar", "tiga"]);
+    expect((await readXLSX(bytes, { sheetName: "tiga" })).rows.map(r => r[1])).toEqual(["30", "29", "28"]);
   });
 });
