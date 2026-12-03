@@ -1,4 +1,4 @@
-import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+// Tanpa impor jarak jauh: fungsi ini bisa menyala walau registri paket tidak terjangkau.
 import { createApiHandler, type RestCall, type Token } from "./handler.ts";
 
 // Env wajib: JWT_SECRET (sama dengan PostgREST), REST_URL (alamat internal PostgREST, mis. http://dawwin-sb-rest:3000).
