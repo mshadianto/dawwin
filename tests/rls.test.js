@@ -405,6 +405,8 @@ describe("API key (spec 005)", () => {
       expect(await write(OLA, "read", keyA.id, null, { title: "a", condition: "b" })).toEqual({ ok: false, reason: "scope" });
       expect(await write(OLA, "write", keyA.id, null, { title: "a", condition: "b" })).toEqual({ ok: false, reason: "scope" });      // klaim write, kunci aslinya read
       expect(await write(BOB, "write", wkey.id, null, { title: "a", condition: "b" })).toEqual({ ok: false, reason: "scope" });       // kunci orang lain
+      expect(await write(ALICE, "write", wkey.id, null, { title: "a", condition: "b" })).toEqual({ ok: false, reason: "scope" });     // rekan satu tenant yang boleh menulis, tetapi bukan pembuat kunci
+      expect(await write(OLA, "read", wkey.id, null, { title: "a", condition: "b" })).toEqual({ ok: false, reason: "scope" });        // klaim read, walau menunjuk kunci write
       await expect(as(null, () => db.query("SELECT api_finding_write(NULL, '{}'::jsonb)"))).rejects.toThrow(/permission denied/);
       expect((await doc()).data.findings.length).toBe(3);
     });
