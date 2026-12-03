@@ -449,3 +449,30 @@ describe("MCP", () => {
     });
   });
 });
+
+import { canManageKeys, claudeCodeCommand, curlExample, keyStatus, mcpConfig, planAllowsApi } from "../src/auth/apiAccess.js";
+
+describe("panel API & MCP: aturan tampilan", () => {
+  const NOW = Date.parse("2026-12-03T00:00:00Z");
+  it("hanya owner/admin yang mengelola kunci", () => {
+    expect(["owner", "admin", "auditor", "viewer", null, undefined].map(canManageKeys)).toEqual([true, true, false, false, false, false]);
+  });
+  it("paket dan masa aktif", () => {
+    expect(planAllowsApi({ plan: "professional", active_until: null }, NOW)).toBe(true);
+    expect(planAllowsApi({ plan: "enterprise", active_until: "2026-12-04T00:00:00Z" }, NOW)).toBe(true);
+    expect(planAllowsApi({ plan: "enterprise", active_until: "2026-12-02T00:00:00Z" }, NOW)).toBe(false);
+    for (const plan of ["trial", "starter", "legacy", undefined]) expect(planAllowsApi({ plan, active_until: null }, NOW)).toBe(false);
+    expect(planAllowsApi(null, NOW)).toBe(false);
+  });
+  it("status kunci: dicabut mengalahkan kedaluwarsa", () => {
+    expect(keyStatus({ revoked_at: null, expires_at: null }, NOW).code).toBe("active");
+    expect(keyStatus({ revoked_at: null, expires_at: "2026-12-04T00:00:00Z" }, NOW).code).toBe("active");
+    expect(keyStatus({ revoked_at: null, expires_at: "2026-12-03T00:00:00Z" }, NOW).code).toBe("expired");
+    expect(keyStatus({ revoked_at: "2026-12-01T00:00:00Z", expires_at: "2026-11-01T00:00:00Z" }, NOW).code).toBe("revoked");
+  });
+  it("contoh siap tempel memakai alamat produksi dan header Bearer", () => {
+    expect(curlExample(KEY)).toBe(`curl -H "Authorization: Bearer ${KEY}" https://dawwin.mshadianto.id/api/v1/reports`);
+    expect(JSON.parse(mcpConfig(KEY))).toEqual({ mcpServers: { dawwin: { type: "http", url: "https://dawwin.mshadianto.id/mcp", headers: { Authorization: `Bearer ${KEY}` } } } });
+    expect(claudeCodeCommand(KEY)).toBe(`claude mcp add --transport http dawwin https://dawwin.mshadianto.id/mcp --header "Authorization: Bearer ${KEY}"`);
+  });
+});

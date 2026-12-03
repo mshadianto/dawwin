@@ -1,4 +1,6 @@
 import { useState } from "react";
+import ApiKeysPanel from "./ApiKeysPanel";
+import { canManageKeys } from "./apiAccess";
 import { createPortal } from "react-dom";
 import { useAuth } from "./AuthContext";
 import { supabase } from "../lib/supabase";
@@ -161,6 +163,7 @@ export default function AccountPanel() {
   const { status, user, tenant, role, signOut } = useAuth();
   const [open, setOpen] = useState(false);
   const [pwOpen, setPwOpen] = useState(false);
+  const [apiOpen, setApiOpen] = useState(false);
   const button = {
     background: "#1E293B", border: "1px solid #334155", borderRadius: 3, padding: "6px 10px",
     color: "#CBD5E1", fontSize: 10, cursor: "pointer", fontWeight: 600, ...mono,
@@ -176,8 +179,9 @@ export default function AccountPanel() {
           <div style={{ fontSize: 10, color: "#64748B", marginBottom: 8, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
             {user.email || (user.phone ? "+" + user.phone : "")} · {role}
           </div>
-          <div style={{ display: "flex", gap: 6 }}>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
             <button onClick={() => setPwOpen(v => !v)} style={button}>GANTI PASSWORD</button>
+            {canManageKeys(role) && <button onClick={() => setApiOpen(true)} style={button}>API &amp; MCP</button>}
             <button onClick={signOut} style={button}>KELUAR</button>
           </div>
           {pwOpen && <ChangePassword onDone={() => setPwOpen(false)} />}
@@ -198,6 +202,7 @@ export default function AccountPanel() {
         </>
       )}
       {open && <LoginDialog onClose={() => setOpen(false)} />}
+      {apiOpen && status === "tenant" && canManageKeys(role) && <ApiKeysPanel onClose={() => setApiOpen(false)} />}
     </div>
   );
 }

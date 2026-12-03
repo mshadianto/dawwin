@@ -23,6 +23,7 @@ Deployment is automated via GitHub Actions (`.github/workflows/deploy.yml`) on p
 - **Seeding**: `node scripts/seed-supabase.mjs` dengan env `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SEED_TENANT_ID`.
 - **Edge Function**: `supabase/functions/ai-proxy/` — `handler.ts` (logika, diuji di Vitest) + `index.ts` (wiring Deno). Secrets: `GROQ_API_KEY`, `ALLOWED_ORIGINS`. Fungsi kuota di database hanya untuk service role. Deploy: `npx supabase functions deploy ai-proxy`.
 - **Client**: `src/lib/supabase.js` — satu-satunya tempat URL dan anon key.
+- **API key + MCP** (spec `docs/specs/005-api-key-mcp.md`, panduan `docs/api.md`): migrasi `0003_api_keys.sql`; Edge Function `supabase/functions/api/` (`handler.ts` teruji di `tests/api.test.js`, `index.ts` wiring). Kueri data berjalan sebagai pembuat kunci lewat JWT 60 detik ber-klaim `dwk_scope`/`dwk_key_id`; token itu tidak bisa menulis langsung ke tabel (policy RESTRICTIVE `api_token_no_*`), tulis hanya lewat `api_finding_write`. Fungsi ini tidak boleh memakai service role: resolve kunci memakai role `dawwin_api_resolver`. Tabel data baru wajib mendapat tiga policy `api_token_no_*`. Di Grigitan: kontainer `dawwin-sb-api` (127.0.0.1:8234), Caddy `/api/v1/*` dan `/mcp`. UI: `src/auth/ApiKeysPanel.jsx`.
 
 ## Auth dan tenant
 
