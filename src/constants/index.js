@@ -19,6 +19,7 @@ export const TABS = [
   { id: "audit_universe", icon: "\u{1F30C}", label: "Audit Universe" },
   { id: "audit_plan", icon: "\u{1F4C5}", label: "Audit Plan" },
   { id: "analytics", icon: "\u{1F4C8}", label: "Analytics" },
+  { id: "dataanalytics", icon: "\u{1F9EE}", label: "Data Analytics" },
   { id: "risk", icon: "\u{1F6E1}️", label: "Risk Mgmt" },
   { id: "fraud", icon: "\u{1F575}️", label: "Fraud Detection" },
   { id: "iso31000", icon: "\u{1F4CB}", label: "ISO 31000" },

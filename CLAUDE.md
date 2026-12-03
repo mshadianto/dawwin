@@ -56,6 +56,12 @@ Tabs are defined in `src/constants/index.js` (TABS array) and routed in `App.jsx
 - `src/ai/` — AI integration: `api.js` (Groq via Supabase Edge Function), `prompts.js` (C4R prompt builder), `AIAnalysisPanel.jsx` (UI)
 - `src/constants/` — tab definitions, rating scales, COSO/risk labels, default state with mock data
 
+### Data Analytics (Tahlil)
+
+- `src/analytics/` — mesin analitik ala IDEA/ACL, murni JS tanpa DOM: `csv.js`, `xlsx.js` (pembaca minimal), `table.js` (tipe), `expr.js` (ekspresi, tanpa eval), `commands.js` (uji audit), `script.js` (bahasa macro), `sample.js` (data contoh + macro bawaan). Spec: `docs/specs/003-data-analytics-idea-acl.md`.
+- `src/tabs/DataAnalyticsTab.jsx` — UI. Data pengguna hanya di memori browser; yang disimpan hanya teks macro (`scopedKey("dawwin-macros")`). Jangan pernah mengirim isi tabel ke Supabase atau AI.
+- Perintah baru: tambah di `commands.js` + `CLAUSES` di `script.js` + form di `COMMANDS` tab + test dengan angka hitung tangan.
+
 ### Design conventions
 
 - McKinsey exhibit-style numbering: A1-A10 (Analytics), R1-R4 (Risk), F1-F4 (Fraud), I1-I7 (ISO 31000)

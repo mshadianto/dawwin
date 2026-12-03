@@ -16,6 +16,7 @@ describe("pemetaan paket → tab", () => {
   it("fraud & ISO 31000 butuh professional, ML butuh enterprise", () => {
     expect(requiredPlanFor("fraud")).toBe("professional");
     expect(requiredPlanFor("iso31000")).toBe("professional");
+    expect(requiredPlanFor("dataanalytics")).toBe("professional");
     expect(requiredPlanFor("mlpipeline")).toBe("enterprise");
   });
   it("tab tak dikenal gagal tertutup (enterprise)", () => {

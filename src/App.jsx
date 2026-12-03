@@ -31,6 +31,7 @@ import AuditUniverseTab from "./tabs/AuditUniverseTab";
 import AuditPlanTab from "./tabs/AuditPlanTab";
 import CommitteeReportTab from "./tabs/CommitteeReportTab";
 import AnalyticsTab from "./tabs/AnalyticsTab";
+import DataAnalyticsTab from "./tabs/DataAnalyticsTab";
 import RiskTab from "./tabs/RiskTab";
 import FraudTab from "./tabs/FraudTab";
 import ISO31000Tab from "./tabs/ISO31000Tab";
@@ -59,6 +60,7 @@ const TAB_COMPONENTS = {
   audit_plan: AuditPlanTab,
   committee: CommitteeReportTab,
   analytics: AnalyticsTab,
+  dataanalytics: DataAnalyticsTab,
   risk: RiskTab,
   fraud: FraudTab,
   iso31000: ISO31000Tab,
@@ -70,7 +72,7 @@ const TAB_COMPONENTS = {
   copilot: DataCopilotChat,
 };
 
-const LHA_TAB_IDS = ["committee", "crosslha", "compare", "fraud_heatmap", "data_source", "audit_universe", "audit_plan", "analytics", "risk", "fraud", "iso31000", "roi", "xai", "drift", "mlpipeline", "autofe", "copilot"];
+const LHA_TAB_IDS = ["committee", "crosslha", "compare", "fraud_heatmap", "data_source", "audit_universe", "audit_plan", "analytics", "dataanalytics", "risk", "fraud", "iso31000", "roi", "xai", "drift", "mlpipeline", "autofe", "copilot"];
 
 function MainShell() {
   const { tenant, canWrite, registerBeforeSignOut } = useAuth();

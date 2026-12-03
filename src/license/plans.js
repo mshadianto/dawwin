@@ -15,7 +15,7 @@ const STARTER_TABS = [
 ];
 const PROFESSIONAL_TABS = [
   "committee", "report", "crosslha", "compare", "fraud_heatmap",
-  "audit_universe", "audit_plan", "fraud", "iso31000", "roi",
+  "audit_universe", "audit_plan", "fraud", "iso31000", "roi", "dataanalytics",
 ];
 
 const REQUIRED = Object.fromEntries([
