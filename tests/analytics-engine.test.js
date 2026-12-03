@@ -271,3 +271,47 @@ describe("perintah", () => {
     expect(() => cmd.age(trx, { field: "jumlah", cutoff: "2026-12-31", to: "a" })).toThrow(/dibutuhkan tanggal/);
   });
 });
+
+describe("perintah tambahan (spec 004)", () => {
+  const t = buildTable("t", ["faktur", "vendor", "jumlah", "ket"], [
+    ["F1", "V1", "100", "a"], ["F2", "v1 ", "100", "b"],       // vendor+jumlah sama, faktur beda
+    ["F3", "V2", "200", "c"], ["F3", "V2", "200", "d"],        // faktur sama (duplikat biasa, bukan "beda")
+    ["F4", "V3", "300", "e"], ["", "V3", "300", "f"],          // satu faktur kosong: kosong diabaikan
+    ["F5", "V4", "", "g"], ["F6", "V4", "", "h"],              // jumlah kosong tetapi vendor terisi: kunci tidak kosong semua
+    ["F7", "V5", "50", "i"],
+  ]);
+  it("DUPLICATES DIFFERENT: kunci sama, field lain berbeda", () => {
+    const r = cmd.duplicates(t, { keys: ["vendor", "jumlah"], different: "faktur", to: "d" });
+    expect(col(r, "faktur")).toEqual(["F1", "F2", "F5", "F6"]);
+    expect(col(r, "jumlah_duplikat")).toEqual([2, 2, 2, 2]);
+    expect(col(r, "nilai_berbeda")).toEqual([2, 2, 2, 2]);
+    expect(r.meta.note).toBe("2 kelompok berkunci sama dengan faktur berbeda, 4 baris.");
+    expect(cmd.duplicates(t, { keys: ["vendor", "jumlah"], to: "d" }).rows.length).toBe(8);       // tanpa DIFFERENT: perilaku lama
+    expect(() => cmd.duplicates(t, { keys: ["vendor"], different: "vendor", to: "d" })).toThrow(/tidak boleh termasuk field kunci/);
+  });
+  it("DIFFERENT: angka dan teks tidak pernah sama; huruf besar/spasi diabaikan", () => {
+    const m = makeTable("m", [{ name: "k", type: "text" }, { name: "v", type: "text" }], [["a", "X"], ["a", " x "], ["b", 1], ["b", "1"]]);
+    expect(col(cmd.duplicates(m, { keys: ["k"], different: "v", to: "d" }), "k")).toEqual(["b", "b"]);
+  });
+  it("TOP: terbesar/terkecil, kosong dikeluarkan, seri diputus urutan asal", () => {
+    const r = cmd.top(t, { field: "jumlah", count: 3, to: "x" });
+    expect(col(r, "no_baris")).toEqual([5, 6, 3]);
+    expect(col(r, "jumlah")).toEqual([300, 300, 200]);
+    expect(col(cmd.top(t, { field: "jumlah", count: 2, lowest: true, to: "x" }), "no_baris")).toEqual([9, 1]);
+    expect(cmd.top(t, { field: "jumlah", count: 100, to: "x" }).rows.length).toBe(7);
+    expect(cmd.top(t, { field: "jumlah", count: 100, to: "x" }).meta.note).toMatch(/7 baris dengan jumlah terbesar dari 7 baris berisi/);
+    for (const bad of [0, 1.5, 100001]) expect(() => cmd.top(t, { field: "jumlah", count: bad, to: "x" })).toThrow(/1 sampai 100\.000/);
+  });
+  it("hasil Benford, stratifikasi, aging membawa definisi grafik yang merujuk kolom nyata", () => {
+    const n = buildTable("n", ["v", "tgl"], Array.from({ length: 40 }, (_, i) => [String((i + 1) * 37), `2026-01-${String((i % 28) + 1).padStart(2, "0")}`]));
+    for (const r of [cmd.benford(n, { field: "v", to: "b" }), cmd.stratify(n, { field: "v", intervals: 4, to: "s" }), cmd.age(n, { field: "tgl", cutoff: "2026-03-01", to: "a" }), cmd.age(n, { field: "tgl", cutoff: "2026-03-01", subtotal: "v", to: "a" })]) {
+      const names = r.columns.map(c => c.name);
+      expect(names).toContain(r.meta.chart.label);
+      for (const s of r.meta.chart.series) expect(names).toContain(s.field);
+    }
+  });
+  it("SAMPLE MUS melaporkan interval yang dipakai sebagai variabel (dibulatkan ke bawah)", () => {
+    const p = buildTable("p", ["v"], [["100"], ["200"], ["700"]]);
+    expect(cmd.sampleMUS(p, { field: "v", size: 3, seed: 1, to: "s" }).meta.vars).toEqual({ interval_sampel: 333.3333 });
+  });
+});

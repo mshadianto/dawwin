@@ -95,6 +95,77 @@ describe("menjalankan skrip", () => {
   });
 });
 
+describe("perintah dan macro tambahan (spec 004)", () => {
+  const t = T("trx", ["faktur", "vendor", "jumlah"], [["F1", "V1", 100], ["F2", "V1", 100], ["F3", "V2", 900], ["F4", "V3", 50]]);
+  it("parser: DIFFERENT, TOP, SIZE, EVALUATE, DO", () => {
+    expect(parseLine("DUPLICATES ON vendor, jumlah DIFFERENT faktur TO d")).toMatchObject({ on: ["vendor", "jumlah"], different: "faktur", to: "d" });
+    expect(parseLine("TOP 5 ON jumlah LOWEST TO k")).toMatchObject({ op: "TOP", count: 5, on: "jumlah", lowest: true, to: "k" });
+    expect(parseLine("top 5 on jumlah").lowest).toBeUndefined();
+    expect(() => parseLine("TOP 5 ON jumlah LOWEST 3")).toThrow(/LOWEST tidak diikuti nilai/);
+    expect(() => parseLine("TOP ON jumlah")).toThrow(/TOP butuh angka/);
+    expect(parseLine("SIZE MUS ON jumlah CONFIDENCE 95 TOLERABLE 500 EXPECTED 50 TO u")).toMatchObject({ op: "SIZE MUS", on: "jumlah", confidence: 95, tolerable: 500, expected: 50 });
+    expect(parseLine("EVALUATE MUS ON buku AUDITED audit INTERVAL 1000.5 POPULATION 9 TO e")).toMatchObject({ op: "EVALUATE MUS", audited: "audit", interval: 1000.5, population: 9 });
+    expect(() => parseLine("EVALUATE MUS ON buku INTERVAL 5")).toThrow(/butuh klausa AUDITED/);
+    expect(() => parseLine("SIZE APA ON x")).toThrow(/Perintah "SIZE APA" tidak dikenal/);
+    expect(parseLine('DO "Uji Pengadaan (11 uji)"')).toEqual({ op: "DO", macro: "Uji Pengadaan (11 uji)", with: [] });
+    expect(parseLine('DO bulanan WITH cutoff = `2026-12-31`, batas = 5, unit = "TI"').with).toEqual([{ name: "cutoff", type: "date", value: "2026-12-31" }, { name: "batas", type: "num", value: 5 }, { name: "unit", type: "str", value: "TI" }]);
+    for (const bad of ["DO", 'DO "x" DENGAN a = 1', 'DO "x" WITH a', 'DO "x" WITH a = b', 'DO "x" WITH a = 1, a = 2', 'DO ""']) expect(() => parseLine(bad)).toThrow();
+  });
+  it("DIFFERENT dan TOP lewat skrip", () => {
+    const r = runScript("OPEN trx\nDUPLICATES ON vendor, jumlah DIFFERENT faktur TO d\nTOP 1 ON jumlah TO besar\nTOP 1 ON jumlah LOWEST TO kecil", ws(t), { now });
+    expect(r.error).toBeNull();
+    expect(r.ws.tables.get("d").rows.length).toBe(2);
+    expect(r.ws.tables.get("besar").rows[0][1]).toBe("F3");
+    expect(r.ws.tables.get("kecil").rows[0][1]).toBe("F4");
+  });
+
+  const macros = [
+    { name: "Besar", script: "PARAM batas = 500\nPARAM unit = \"x\"\nOPEN trx\nEXTRACT IF jumlah > %batas% TO besar" },
+    { name: "Induk", script: "PARAM batas = 60\nDO \"besar\" WITH batas = %batas%\nOPEN trx\nTOP 1 ON jumlah TO t1" },
+    { name: "A", script: "DO B" }, { name: "B", script: "DO a" },
+    { name: "Ukur", script: "OPEN trx\nSIZE MUS ON jumlah TOLERABLE 300 TO uk" },
+    { name: "Rusak", script: "OPEN trx\nEXTRACT IF tidak_ada > 1 TO r" },
+  ];
+  it("DO: lingkup anak terisolasi, parameter hanya lewat WITH, tabel kembali ke induk", () => {
+    const plain = runScript('PARAM batas = 60\nDO "Besar"', ws(t), { now, macros });
+    expect(plain.error).toBeNull();
+    expect(plain.ws.tables.get("besar").rows.length).toBe(1);                 // anak memakai bawaannya (500), bukan 60 milik induk
+    const passed = runScript('DO "Induk"', ws(t), { now, macros });
+    expect(passed.error).toBeNull();
+    expect(passed.ws.tables.get("besar").rows.length).toBe(3);                // 60 diteruskan lewat WITH
+    expect(passed.ws.tables.has("t1")).toBe(true);
+    expect(passed.log.map(l => l.text)).toContain("[Induk] [Besar] EXTRACT IF jumlah > 60 TO besar");
+    expect(passed.log[passed.log.length - 1]).toMatchObject({ text: 'DO "Induk"', ok: true, line: 1 });
+  });
+  it("DO: variabel hasil anak tersedia di induk; PARAM anak tidak bocor", () => {
+    const r = runScript('DO Ukur\nSAMPLE MUS ON jumlah SIZE %ukuran_sampel% SEED 3 TO s', ws(t), { now, macros });
+    expect(r.error).toBeNull();
+    expect(r.log[r.log.length - 1].text).toBe(`SAMPLE MUS ON jumlah SIZE ${r.ws.tables.get("uk").meta.stats.size} SEED 3 TO s`);
+    expect(() => parseScript("DO Ukur\nSAMPLE MUS ON jumlah SIZE %ukuran_sampel%")).not.toThrow();
+    const leak = runScript('DO "Besar"\nEXTRACT IF jumlah > %batas% TO x', ws(t), { now, macros });
+    expect(leak.error).toMatchObject({ line: 2 });
+    expect(leak.error.message).toMatch(/%batas% belum didefinisikan/);
+  });
+  it("DO: macro tak dikenal, nama ganda, WITH tak dikenal, tipe salah, error di anak", () => {
+    expect(runScript('DO "Tidak Ada"', ws(t), { now, macros }).error.message).toMatch(/Macro "Tidak Ada" tidak ditemukan/);
+    expect(runScript("DO besar", ws(t), { now, macros: [...macros, { name: "BESAR ", script: "OPEN trx" }] }).error.message).toMatch(/Ada 2 macro bernama/);
+    expect(runScript('DO "Besar" WITH cutoff = 1', ws(t), { now, macros }).error.message).toMatch(/tidak punya PARAM cutoff/);
+    expect(runScript('DO "Besar" WITH batas = "banyak"', ws(t), { now, macros }).error.message).toMatch(/macro "Besar" baris 1: Parameter batas harus angka/);
+    const broken = runScript('OPEN trx\nDO "Rusak"\nTOP 1 ON jumlah TO tidak_jalan', ws(t), { now, macros });
+    expect(broken.error).toEqual({ line: 2, message: expect.stringMatching(/^macro "Rusak" baris 2: Field "tidak_ada" tidak ada/) });
+    expect(broken.ws.tables.has("tidak_jalan")).toBe(false);
+    expect(broken.log.filter(l => !l.ok).map(l => l.text)).toEqual(["[Rusak] EXTRACT IF tidak_ada > 1 TO r", 'DO "Rusak"']);
+  });
+  it("DO: siklus dan anggaran langkah", () => {
+    expect(runScript("DO A", ws(t), { now, macros }).error.message).toMatch(/memanggil dirinya sendiri: a -> b -> a/);
+    const chain = Array.from({ length: 7 }, (_, i) => ({ name: `m${i}`, script: i < 6 ? `DO m${i + 1}` : "OPEN trx" }));
+    expect(runScript("DO m0", ws(t), { now, macros: chain }).error.message).toMatch(/lebih dari 5 tingkat/);
+    const wide = [{ name: "daun", script: Array(60).fill("OPEN trx").join("\n") }, { name: "akar", script: Array(40).fill("DO daun").join("\n") }];
+    expect(runScript("DO akar", ws(t), { now, macros: wide }).error.message).toMatch(/melebihi 2\.000 perintah/);
+    expect(runScript("DO daun\nDO daun", ws(t), { now, macros: wide }).error).toBeNull();     // memanggil macro yang sama dua kali berurutan bukan siklus
+  });
+});
+
 describe("macro bawaan pada dataset contoh menemukan anomali tertanam", () => {
   const { pengadaan, vendor } = sampleProcurement();
   const base = ws(pengadaan, vendor, sampleReceivables());
@@ -116,6 +187,9 @@ describe("macro bawaan pada dataset contoh menemukan anomali tertanam", () => {
     expect(r.ws.tables.get("p9_pencilan").rows[0][4]).toBe(4750000000);
     expect(n("p11_vendor_mirip")).toBe(2);
     expect(n("p12_npwp_ganda")).toBe(2);
+    expect(n("p13_tagihan_berulang")).toBe(4);                     // 2 pasang; faktur ganda (nomor sama) tidak ikut
+    expect(r.ws.tables.get("p14_sepuluh_terbesar").rows[0][5]).toBe(4750000000);
+    expect(n("p14_sepuluh_terbesar")).toBe(10);
     expect(r.ws.tables.get("p10_per_vendor").meta.controlTotals[0].source).toBe(r.ws.tables.get("p1_statistik").rows[0][3]);
   });
   it("aging dan sampling", () => {
@@ -125,7 +199,8 @@ describe("macro bawaan pada dataset contoh menemukan anomali tertanam", () => {
     expect(umur.rows.reduce((s, x) => s + x[1], 0)).toBe(180);
     const s = runScript(BUILTIN_MACROS[2].script, base, { now });
     expect(s.error).toBe(null);
-    expect(s.ws.tables.get("s2_sampel_acak").rows.length).toBe(30);
+    expect(s.ws.tables.get("s0_ukuran_mus").meta.stats.size).toBe(Math.ceil((s.ws.tables.get("s0_ukuran_mus").meta.stats.population * 3) / 1e9));
+    expect(s.ws.tables.get("s3_sampel_acak").rows.length).toBe(59);      // atribut 95% / 5% / 0%
     expect(s.ws.tables.get("s1_sampel_mus").rows.map(x => x[5])).toContain(4750000000);
     expect(runScript(BUILTIN_MACROS[2].script, base, { now }).ws.tables.get("s1_sampel_mus").rows).toEqual(s.ws.tables.get("s1_sampel_mus").rows);
   });

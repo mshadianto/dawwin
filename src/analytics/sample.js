@@ -53,6 +53,8 @@ export function sampleProcurement(seed = 2026) {
   set(345, [undefined, undefined, undefined, "V009", 4750000000]);
   // 7. Vendor mirip (V011, V012) dipakai bertransaksi.
   set(160, [undefined, undefined, undefined, "V011"]); set(420, [undefined, undefined, undefined, "V012"]);
+  // 8. Tagihan berulang: vendor + nilai sama, nomor faktur berbeda (lolos dari uji faktur ganda biasa).
+  [[225, 226], [537, 538]].forEach(([a, b]) => set(b, [undefined, undefined, undefined, rows[a][3], rows[a][4]]));
   const fmtID = n => n.toLocaleString("id-ID");
   const pengadaan = buildTable("pengadaan",
     ["No PO", "No Faktur", "Tanggal", "Vendor ID", "Jumlah", "Unit", "Pembuat", "Penyetuju"],
@@ -76,7 +78,7 @@ export function sampleReceivables(seed = 77) {
 
 export const BUILTIN_MACROS = [
   {
-    id: "builtin-pengadaan", name: "Uji Pengadaan (9 uji)", builtin: true, needs: ["pengadaan", "vendor"],
+    id: "builtin-pengadaan", name: "Uji Pengadaan (11 uji)", builtin: true, needs: ["pengadaan", "vendor"],
     script: [
       "COMMENT Uji substantif pengadaan. Butuh tabel: pengadaan, vendor.",
       "PARAM batas_persetujuan = 50000000",
@@ -95,6 +97,9 @@ export const BUILTIN_MACROS = [
       "OPEN vendor",
       "FUZZYDUP ON nama_vendor THRESHOLD 0.85 TO p11_vendor_mirip",
       "DUPLICATES ON npwp TO p12_npwp_ganda",
+      "OPEN pengadaan",
+      "DUPLICATES ON vendor_id, jumlah DIFFERENT no_faktur TO p13_tagihan_berulang",
+      "TOP 10 ON jumlah TO p14_sepuluh_terbesar",
     ].join("\n"),
   },
   {
@@ -110,14 +115,19 @@ export const BUILTIN_MACROS = [
     ].join("\n"),
   },
   {
-    id: "builtin-sampling", name: "Sampling Audit (MUS + acak)", builtin: true, needs: ["pengadaan"],
+    id: "builtin-sampling", name: "Sampling Audit (ukuran, MUS, acak)", builtin: true, needs: ["pengadaan"],
     script: [
-      "COMMENT Pemilihan sampel. Seed dicatat agar sampel bisa direproduksi.",
-      "PARAM ukuran = 30",
+      "COMMENT Sampling utuh: hitung ukuran sampel, lalu pilih. Seed dicatat agar sampel bisa direproduksi.",
+      "COMMENT Setelah sampel diuji, isi kolom nilai audit lalu jalankan EVALUATE MUS dengan interval dari catatan s1.",
+      "PARAM keyakinan = 95",
+      "PARAM salah_saji_tertoleransi = 1000000000",
+      "PARAM salah_saji_diharapkan = 0",
       "PARAM seed = 2026",
       "OPEN pengadaan",
-      "SAMPLE MUS ON jumlah SIZE %ukuran% SEED %seed% TO s1_sampel_mus",
-      "SAMPLE RANDOM SIZE %ukuran% SEED %seed% TO s2_sampel_acak",
+      "SIZE MUS ON jumlah CONFIDENCE %keyakinan% TOLERABLE %salah_saji_tertoleransi% EXPECTED %salah_saji_diharapkan% TO s0_ukuran_mus",
+      "SAMPLE MUS ON jumlah SIZE %ukuran_sampel% SEED %seed% TO s1_sampel_mus",
+      "SIZE ATTRIBUTE CONFIDENCE %keyakinan% TOLERABLE 5 EXPECTED 0 TO s2_ukuran_atribut",
+      "SAMPLE RANDOM SIZE %ukuran_sampel% SEED %seed% TO s3_sampel_acak",
     ].join("\n"),
   },
 ];

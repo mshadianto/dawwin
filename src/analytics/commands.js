@@ -16,6 +16,8 @@ const idx = (table, fields) => fields.map(f => columnIndex(table, f));
 const cols = (table, indexes) => indexes.map(i => ({ ...table.columns[i] }));
 const pct = (part, whole) => (whole ? round4((part / whole) * 100) : 0);
 
+const withRowNo = table => [{ name: "no_baris", type: "number" }, ...cols(table, table.columns.map((_, i) => i))];
+
 function checkOutput(rows, command) {
   if (rows.length > LIMITS.outputRows) throw new Error(`${command}: hasil ${rows.length.toLocaleString("id-ID")} baris melebihi batas ${LIMITS.outputRows.toLocaleString("id-ID")}.`);
   return rows;
@@ -192,7 +194,8 @@ export function stratify(table, { field, subtotal, intervals, bounds, to }) {
   if (buckets[n + 1].count) rows.push(line(`> ${fmt(edges[n])}`, edges[n], null, buckets[n + 1]));
   if (buckets[n + 2].count) rows.push(line("(kosong)", null, null, buckets[n + 2]));
   return makeTable(to, ["strata:text", "dari", "sampai", "jumlah_baris", "persen_baris", "total_nilai", "persen_nilai"].map(colSpec), rows,
-    { controlTotals: [{ field: table.columns[s].name, source: totalValue, result: sum(rows.map(r => r[5])) }, { field: "jumlah_baris", source: table.rows.length, result: sum(rows.map(r => r[3])) }] });
+    { chart: { label: "strata", series: [{ field: "jumlah_baris", name: "Jumlah baris" }] },
+      controlTotals: [{ field: table.columns[s].name, source: totalValue, result: sum(rows.map(r => r[5])) }, { field: "jumlah_baris", source: table.rows.length, result: sum(rows.map(r => r[3])) }] });
 }
 
 /** Umur = cutoff - tanggal (hari). Kelompok [b_i, b_i+1); terakhir ">= b_n". Tanggal setelah cutoff dan kosong tersendiri. */
@@ -219,23 +222,47 @@ export function age(table, { field, cutoff, bounds, subtotal, to }) {
   for (let i = 0; i < n; i++) rows.push(line(i === n - 1 ? `>= ${edges[i]} hari` : `${edges[i]} - ${edges[i + 1] - 1} hari`, buckets[i]));
   if (buckets[n + 1].count) rows.push(line("(tanggal kosong)", buckets[n + 1]));
   const columns = ["kelompok_umur:text", "jumlah_baris", "persen_baris", ...(s >= 0 ? ["total_nilai", "persen_nilai"] : [])].map(colSpec);
-  return makeTable(to, columns, rows, { note: `Cutoff ${cutoff}.`, controlTotals: [{ field: "jumlah_baris", source: table.rows.length, result: sum(rows.map(r => r[1])) },
+  return makeTable(to, columns, rows, { note: `Cutoff ${cutoff}.`, chart: { label: "kelompok_umur", series: [{ field: s >= 0 ? "total_nilai" : "jumlah_baris", name: s >= 0 ? "Total nilai" : "Jumlah baris" }] }, controlTotals: [{ field: "jumlah_baris", source: table.rows.length, result: sum(rows.map(r => r[1])) },
     ...(s >= 0 ? [{ field: table.columns[s].name, source: totalValue, result: sum(rows.map(r => r[3])) }] : [])] });
 }
 
-/** Semua anggota kelompok yang kuncinya muncul > 1 kali. Teks dibanding tanpa beda huruf besar/spasi tepi; kunci kosong semua dilewati. */
-export function duplicates(table, { keys, to }) {
-  const keyIdx = idx(table, keys);
+/**
+ * Semua anggota kelompok yang kuncinya muncul > 1 kali. Teks dibanding tanpa beda huruf besar/spasi tepi; kunci kosong semua dilewati.
+ * Dengan `different`: hanya kelompok yang punya > 1 nilai berbeda pada field itu (kosong diabaikan), mis. vendor + jumlah sama
+ * tetapi nomor faktur berbeda.
+ */
+export function duplicates(table, { keys, different, to }) {
+  const keyIdx = idx(table, keys), d = different ? columnIndex(table, different) : -1;
+  if (d >= 0 && keyIdx.includes(d)) throw new Error("DUPLICATES: field DIFFERENT tidak boleh termasuk field kunci.");
   const rows = [];
   let groups = 0;
   for (const g of group(table, keyIdx).values()) {
     if (g.rows.length < 2 || keyIdx.every(i => g.first[i] === null)) continue;
+    let distinct = 0;
+    if (d >= 0) {
+      distinct = new Set(g.rows.filter(r => r[d] !== null).map(r => keyOf(r[d]))).size;
+      if (distinct < 2) continue;
+    }
     groups++;
-    for (const r of g.rows) rows.push([...r, g.rows.length]);
+    for (const r of g.rows) rows.push(d >= 0 ? [...r, g.rows.length, distinct] : [...r, g.rows.length]);
   }
   rows.sort((a, b) => { for (const i of keyIdx) { const c = compareValues(a[i], b[i]); if (c) return c; } return 0; });
-  return makeTable(to, [...cols(table, table.columns.map((_, i) => i)), { name: "jumlah_duplikat", type: "number" }], checkOutput(rows, "DUPLICATES"),
-    { note: `${fmt(groups)} kelompok duplikat, ${fmt(rows.length)} baris.` });
+  const extra = [{ name: "jumlah_duplikat", type: "number" }, ...(d >= 0 ? [{ name: "nilai_berbeda", type: "number" }] : [])];
+  return makeTable(to, [...cols(table, table.columns.map((_, i) => i)), ...extra], checkOutput(rows, "DUPLICATES"),
+    { note: d >= 0 ? `${fmt(groups)} kelompok berkunci sama dengan ${table.columns[d].name} berbeda, ${fmt(rows.length)} baris.` : `${fmt(groups)} kelompok duplikat, ${fmt(rows.length)} baris.` });
+}
+
+/** n baris dengan nilai terbesar (atau terkecil dengan `lowest`). Kosong dikeluarkan; seri diputus urutan asal. */
+export function top(table, { field, count, lowest = false, to }) {
+  const f = columnIndex(table, field);
+  if (!Number.isInteger(count) || count < 1 || count > 100000) throw new Error("TOP: jumlah baris harus bilangan bulat 1 sampai 100.000.");
+  const order = [];
+  table.rows.forEach((row, n) => { if (row[f] !== null && row[f] !== undefined) order.push({ row, n }); });
+  const dir = lowest ? 1 : -1;
+  order.sort((a, b) => compareValues(a.row[f], b.row[f]) * dir || a.n - b.n);
+  const picked = order.slice(0, count);
+  return makeTable(to, withRowNo(table), picked.map(o => [o.n + 1, ...o.row]),
+    { note: `${fmt(picked.length)} baris dengan ${table.columns[f].name} ${lowest ? "terkecil" : "terbesar"} dari ${fmt(order.length)} baris berisi.` });
 }
 
 function levenshtein(a, b, max) {
@@ -365,6 +392,7 @@ export function benford(table, { field, leading = 1, to }) {
   return makeTable(to, ["digit", "aktual", "harapan", "persen_aktual", "persen_harapan", "selisih_persen", "z_stat", "signifikan:text"].map(colSpec), rows, {
     note: `n = ${fmt(n)} (${fmt(excluded)} dikeluarkan: nol/kosong${leading === 2 ? "/satu digit" : ""}). MAD = ${mad.toFixed(5)}: ${verdict} dengan hukum Benford. Chi-kuadrat = ${chi.toFixed(2)} (db ${hi - lo}).${n < 300 ? " PERHATIAN: n < 300, hasil kurang andal." : ""}`,
     stats: { n, excluded, mad: Math.round(mad * 1e5) / 1e5, chiSquare: round4(chi), verdict },
+    chart: { label: "digit", series: [{ field: "persen_aktual", name: "Aktual %" }, { field: "persen_harapan", name: "Benford %" }] },
   });
 }
 
@@ -403,8 +431,6 @@ export function outliers(table, { field, method = "ZSCORE", limit, to }) {
   return makeTable(to, [...cols(table, table.columns.map((_, i) => i)), { name: "skor", type: "number" }], rows, { note: `${note} ${fmt(rows.length)} pencilan.` });
 }
 
-const withRowNo = table => [{ name: "no_baris", type: "number" }, ...cols(table, table.columns.map((_, i) => i))];
-
 export function sampleRandom(table, { size, seed = 1, to }) {
   const n = table.rows.length;
   if (!Number.isInteger(size) || size < 1) throw new Error("SAMPLE RANDOM: SIZE harus bilangan bulat positif.");
@@ -429,7 +455,7 @@ export function sampleInterval(table, { interval, start = 1, to }) {
  * dikeluarkan dan dilaporkan). Interval = total populasi / SIZE; titik pertama acak di (0, interval].
  * Baris terpilih bila rentang kumulatifnya memuat titik sampel; nilai >= interval pasti terpilih
  * (bisa kena lebih dari satu titik, tetap satu baris), sehingga jumlah baris bisa < SIZE.
- * Penentuan ukuran sampel dan proyeksi salah saji di luar cakupan.
+ * Ukuran sampel: SIZE MUS; evaluasi hasil: EVALUATE MUS (sampling.js).
  */
 export function sampleMUS(table, { field, size, seed = 1, to }) {
   const f = columnIndex(table, field);
@@ -454,6 +480,7 @@ export function sampleMUS(table, { field, size, seed = 1, to }) {
   return makeTable(to, [...withRowNo(table), { name: "kumulatif_dari", type: "number" }, { name: "kumulatif_sampai", type: "number" }, { name: "jumlah_titik", type: "number" }], rows, {
     note: `MUS: populasi ${fmt(total)} (${fmt(positive.length)} baris positif; ${fmt(excluded)} baris nol/negatif/kosong dikeluarkan). Interval ${fmt(round4(interval))}, titik awal ${fmt(round4(first))}, seed ${seed}. ${fmt(rows.length)} baris terpilih dari ${size} titik; ${fmt(certainty)} baris >= interval (pasti terpilih).`,
     stats: { population: total, interval: round4(interval), start: round4(first), excluded, certainty },
+    vars: { interval_sampel: Math.floor(interval * 1e4) / 1e4 },
   });
 }
 

@@ -3,6 +3,7 @@
 
 const MAX_ENTRY = 150 * 1024 * 1024;      // byte hasil dekompresi per berkas
 const MAX_TOTAL = 300 * 1024 * 1024;
+export const MAX_CELLS = 20000000;
 const decoder = new TextDecoder("utf-8");
 
 const u16 = (b, o) => b[o] | (b[o + 1] << 8);
@@ -61,13 +62,14 @@ async function readEntry(bytes, entries, name) {
 }
 
 const ENT = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
-const unescapeXml = s => s.replace(/&(#x[0-9a-fA-F]+|#\d+|amp|lt|gt|quot|apos);/g, (_, e) =>
-  e[0] === "#" ? String.fromCodePoint(e[1] === "x" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10)) : ENT[e]);
+const codePoint = n => (Number.isInteger(n) && n > 0 && n <= 0x10ffff && !(n >= 0xd800 && n <= 0xdfff) ? String.fromCodePoint(n) : "");
+export const unescapeXml = s => s.replace(/&(#x[0-9a-fA-F]+|#\d+|amp|lt|gt|quot|apos);/g, (_, e) =>
+  e[0] === "#" ? codePoint(e[1] === "x" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10)) : ENT[e]);
 const attr = (tag, name) => { const m = tag.match(new RegExp(`\\b${name}="([^"]*)"`)); return m ? unescapeXml(m[1]) : null; };
 const texts = xml => { let out = ""; for (const m of xml.replace(/<rPh\b[\s\S]*?<\/rPh>/g, "").matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)) out += unescapeXml(m[1]); return out; };
 
-const BUILTIN_DATE = new Set([14, 15, 16, 17, 18, 19, 20, 21, 22, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 45, 46, 47, 50, 51, 52, 53, 54, 55, 56, 57, 58]);
-const isDateFormat = code => /[dmyhs]/i.test(String(code).replace(/"[^"]*"|\[[^\]]*\]|\\./g, "")) && !/general/i.test(code);
+export const BUILTIN_DATE = new Set([14, 15, 16, 17, 18, 19, 20, 21, 22, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 45, 46, 47, 50, 51, 52, 53, 54, 55, 56, 57, 58]);
+export const isDateFormat = code => /[dmyhs]/i.test(String(code).replace(/"[^"]*"|\[[^\]]*\]|\\./g, "")) && !/general/i.test(code);
 
 function dateStyles(stylesXml) {
   if (!stylesXml) return [];
@@ -80,7 +82,7 @@ function dateStyles(stylesXml) {
   });
 }
 
-function serialToDate(serial, date1904) {
+export function serialToDate(serial, date1904) {
   const days = Math.floor(serial) + (date1904 ? 1462 : 0);
   const d = new Date(Date.UTC(1899, 11, 30) + days * 86400000);
   return Number.isNaN(d.getTime()) ? "" : d.toISOString().slice(0, 10);
@@ -92,7 +94,7 @@ function colIndex(ref) {
   return n - 1;
 }
 
-function plainNumber(text) {
+export function plainNumber(text) {
   const n = Number(text);
   if (!Number.isFinite(n)) return text;
   return /e/i.test(String(n)) ? n.toFixed(Math.abs(n) < 1 ? 10 : 0).replace(/\.?0+$/, "") : String(n);
@@ -153,6 +155,7 @@ export async function readXLSX(input, { sheetName, maxRows = 500000 } = {}) {
     }
   }
   if (!grid.length) return { sheetNames: sheets.map(s => s.name), sheet: chosen.name, headers: [], rows: [] };
+  if (grid.length * width > MAX_CELLS) throw new Error("Lembar terlalu lebar untuk jumlah barisnya (lebih dari 20 juta sel). Hapus kolom kosong di kanan lalu impor ulang.");
   const fill = r => Array.from({ length: width }, (_, i) => (r[i] === undefined ? "" : String(r[i])));
   return { sheetNames: sheets.map(s => s.name), sheet: chosen.name, headers: fill(grid[0]).map(h => h.trim()), rows: grid.slice(1).map(fill) };
 }
